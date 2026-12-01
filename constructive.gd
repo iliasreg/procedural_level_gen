@@ -12,8 +12,9 @@ const MOUNTAIN := 28   # height >= MOUNTAIN is mountain
 const MID := 18        # heights are pulled back toward this value
 
 # Ground rules (calm, flat-ish land)
-const FLAT_P := 0.7          # chance that the random drift is 0 instead of -1/+1
-const COPY_P := 0.5          # chance a cell copies its left or top neighbour (flat patches)
+const FLAT_P := 0.8          # chance that the random drift is 0 instead of -1/+1
+const COPY_P := 0.6          # chance a cell copies its left or top neighbour (flat patches)
+const SMOOTH_PASSES := 2     # light blur passes after the scan (0 turns smoothing off)
 const LAND_STEP := 1         # largest neighbour step on low ground; mountains use max_step
 const HIGH := MOUNTAIN - 6   # from this neighbour height on, the larger step is allowed
 # Mountain rules (slope up to a peak)
@@ -69,6 +70,7 @@ func _init(grid_size: int, max_step: int, seed_value: int, peak_count: int = 2) 
 				lo = maxi(0, near.max() - max_step)
 				hi = mini(MAX_H, near.min() + max_step)
 			row[x] = clampi(target, lo, hi)
+	_blur()
 	_remove_spikes()
 	_flatten_orphan_mountains()
 
@@ -119,6 +121,23 @@ func _near_peak(x: int, z: int, radius: float) -> bool:
 		if Vector2(x - p.x, z - p.y).length() <= radius:
 			return true
 	return false
+
+
+## Light smoothing: each cell becomes the rounded weighted mean of itself (weight 2) and its
+## 4 neighbours (weight 1). Out-of-grid neighbours repeat the edge cell, so every cell uses the
+## same kernel and the step rule is kept.
+func _blur() -> void:
+	for _pass in SMOOTH_PASSES:
+		var nxt: Array[PackedInt32Array] = []
+		for z in size:
+			var out := PackedInt32Array()
+			out.resize(size)
+			for x in size:
+				var total: int = 2 * rows[z][x] + rows[z][maxi(x - 1, 0)] + rows[z][mini(x + 1, size - 1)] \
+						+ rows[maxi(z - 1, 0)][x] + rows[mini(z + 1, size - 1)][x]
+				out[x] = roundi(total / 6.0)
+			nxt.append(out)
+		rows = nxt
 
 
 ## A cell higher (or lower) than all its neighbours is set to the highest (lowest) neighbour.

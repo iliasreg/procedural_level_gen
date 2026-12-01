@@ -24,10 +24,11 @@ MID = 18        # heights are pulled back toward this value
 COLORS = {"water": (52, 107, 217), "land": (92, 158, 64), "mountain": (240, 242, 255)}
 
 # Ground rules (problem: messy, jagged ground)
-FLAT_P = 0.7          # chance that the random drift is 0 instead of -1/+1
-COPY_P = 0.5          # chance a cell copies its left or top neighbour (flat patches)
+FLAT_P = 0.8          # chance that the random drift is 0 instead of -1/+1
+COPY_P = 0.6          # chance a cell copies its left or top neighbour (flat patches)
 LAND_STEP = 1         # largest neighbour step on low ground; mountains use max_step
 HIGH = MOUNTAIN - 6   # from this neighbour height on, the larger step is allowed
+SMOOTH_PASSES = 2     # light blur passes after the scan (0 turns smoothing off)
 # Mountain rules (problem: no slope up to a peak)
 PEAK_MIN = 34         # planned peak height range
 PEAK_SLOPE = 1.5      # guide height falls by this many blocks per cell of distance
@@ -62,6 +63,23 @@ def neighbours(grid, x, z):
     size = len(grid)
     return [grid[b][a] for a, b in ((x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1))
             if 0 <= a < size and 0 <= b < size]
+
+
+def blur(grid):
+    """Light smoothing: each cell becomes the rounded weighted mean of itself (weight 2) and its
+    4 neighbours (weight 1). Out-of-grid neighbours repeat the edge cell, so every cell uses the
+    same kernel and the step rule is kept: a mean of values that pairwise differ by at most
+    max_step cannot differ by more between adjacent cells, and rounding adds nothing."""
+    size = len(grid)
+    for _ in range(SMOOTH_PASSES):
+        nxt = [row[:] for row in grid]
+        for z in range(size):
+            for x in range(size):
+                h = grid[z][x]
+                total = (2 * h + grid[z][max(x - 1, 0)] + grid[z][min(x + 1, size - 1)]
+                         + grid[max(z - 1, 0)][x] + grid[min(z + 1, size - 1)][x])
+                nxt[z][x] = round(total / 6)
+        grid[:] = nxt
 
 
 def remove_spikes(grid, peaks):
@@ -137,6 +155,7 @@ def generate_with_peaks(size=64, max_step=2, seed=1337, peak_count=2):
                 # differ by at most 2 * max_step.
                 lo, hi = max(0, max(near) - max_step), min(MAX_H, min(near) + max_step)
             grid[z][x] = max(lo, min(hi, target))
+    blur(grid)
     remove_spikes(grid, peaks)
     flatten_orphan_mountains(grid, peaks)
     return grid, peaks
