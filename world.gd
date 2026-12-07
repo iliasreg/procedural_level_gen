@@ -1,13 +1,15 @@
 extends Node3D
-## Renders the constructive 64x64 height grid as columns of blocks.
+## Renders a 64x64 height grid as columns of blocks, from the generator picked in `algorithm`.
 ## Water (h <= 12), land and mountain (h >= 28) follow the classes in constructive.gd.
 
 const Constructive := preload("res://constructive.gd")
+const Wfc := preload("res://wfc.gd")
 const COLORS := {
 	"water": Color(0.2, 0.42, 0.85), "land": Color(0.36, 0.62, 0.25), "mountain": Color(0.95, 0.96, 1.0),
 }
 
 @export var world_seed := 1337
+@export_enum("Constructive", "Wave Function Collapse") var algorithm := 0
 @export var grid_size := 64
 @export var max_step := 2
 
@@ -29,7 +31,11 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-55, 35, 0)
 	add_child(sun)
 
-	var terrain := Constructive.new(grid_size, max_step, world_seed)
+	var terrain: RefCounted
+	if algorithm == 1:
+		terrain = Wfc.new(grid_size, max_step, world_seed)
+	else:
+		terrain = Constructive.new(grid_size, max_step, world_seed)
 	var mi := MeshInstance3D.new()
 	mi.mesh = build_mesh(terrain)
 	add_child(mi)
@@ -44,18 +50,19 @@ func class_of(h: int) -> String:
 
 
 ## One column per cell: a top face at its height and side faces down to each lower neighbour.
-func build_mesh(t: Constructive) -> ArrayMesh:
+## `t` is any generator with `size` and `height(x, z)`.
+func build_mesh(t) -> ArrayMesh:
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	var c := PackedColorArray()
 	var sides := [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 	for z in t.size:
 		for x in t.size:
-			var h := t.height(x, z)
+			var h: int = t.height(x, z)
 			var col: Color = COLORS[class_of(h)]
 			_quad(v, n, c, [Vector3(x, h + 1, z), Vector3(x + 1, h + 1, z), Vector3(x + 1, h + 1, z + 1), Vector3(x, h + 1, z + 1)], Vector3.UP, col)
 			for d in sides:
-				var nh := t.height(x + d.x, z + d.z) if (x + d.x >= 0 and z + d.z >= 0 and x + d.x < t.size and z + d.z < t.size) else 0
+				var nh: int = t.height(x + d.x, z + d.z) if (x + d.x >= 0 and z + d.z >= 0 and x + d.x < t.size and z + d.z < t.size) else 0
 				if nh >= h:
 					continue
 				var lo := float(nh + 1)
