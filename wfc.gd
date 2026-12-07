@@ -6,18 +6,19 @@ extends RefCounted
 ##  2. collapse: choose one of its tiles by weight (bonus for tiles already next to it, and a
 ##     balance factor so no tile takes over the map);
 ##  3. propagate: remove tiles that no longer fit from the neighbours, outward, until stable.
-##  Tiles then become heights: base height per tile, a light blur, and a step-rule pass.
+##  Tiles then become heights: base height per tile, blur, spike/pit removal and a step-rule
+##  pass. Cells at or below SEA are the sea floor (drawn as rock under flat water by world.gd).
 
 const MAX_H := 40
 const SEA := 12
 const MOUNTAIN := 28
 
-const BASE := [4, 9, 13, 16, 19, 23, 31, 38]               # deep, water, shore, plain, meadow, hill, mountain, peak
+const BASE := [4, 8, 13, 15, 17, 21, 28, 35]               # deep, water, shore, plain, meadow, hill, mountain, peak
 const WEIGHT := [1.0, 2.0, 2.0, 4.0, 3.0, 2.0, 1.5, 0.8]
 const N := 8
 const ALL := (1 << N) - 1
-const SAME_BONUS := 5.0     # weight multiplier for each decided neighbour holding the same tile
-const SMOOTH_PASSES := 2
+const SAME_BONUS := 10.0    # weight multiplier for each decided neighbour holding the same tile
+const SMOOTH_PASSES := 5
 const DIRS := [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]
 
 var size: int
@@ -169,6 +170,18 @@ func _to_heights(tiles: PackedInt32Array, max_step: int) -> void:
 		for x in size:
 			row[x] = clampi(roundi(g[z * size + x]), 0, MAX_H)
 		rows.append(row)
+	# Spikes and pits: a cell higher (lower) than all 4 neighbours drops (rises) to the closest one.
+	for _pass in 2:
+		for z in size:
+			for x in size:
+				var lo := MAX_H
+				var hi := 0
+				for d in DIRS:
+					var nb: Vector2i = Vector2i(x, z) + d
+					if _inside(nb):
+						lo = mini(lo, rows[nb.y][nb.x])
+						hi = maxi(hi, rows[nb.y][nb.x])
+				rows[z][x] = clampi(rows[z][x], lo, hi)
 	# Step rule: lower every cell to at most max_step above its lowest neighbour, until stable.
 	var changed := true
 	while changed:

@@ -10,8 +10,10 @@ shore, ... mountain next to peak). Then, until every cell is decided:
 3. Propagate: remove from the neighbours every tile that no longer fits, and repeat
    outward while something changes. If a cell runs out of tiles, restart (contradiction).
 
-Tiles become heights: each tile has a base height, two blur passes soften the borders, and
-a last pass lowers any cell that is more than max_step above a neighbour.
+Tiles become heights: each tile has a base height (land levels only 2 blocks apart), blur
+passes soften the borders, single-cell spikes and pits are removed, and a last pass lowers
+any cell that is more than max_step above a neighbour. Cells at or below sea level are the
+sea floor; the Godot viewer draws them as rock under a flat water surface.
 
     python wfc.py                          # writes output/wfc.png and .json
     python wfc.py --seed 7 --max-step 1
@@ -25,17 +27,17 @@ from constructive import MAX_H, stats, write_png
 
 #            name       base height  weight
 TILES = [("deep",      4,  1.0),
-         ("water",     9,  2.0),
+         ("water",     8,  2.0),
          ("shore",    13,  2.0),
-         ("plain",    16,  4.0),
-         ("meadow",   19,  3.0),
-         ("hill",     23,  2.0),
-         ("mountain", 31,  1.5),
-         ("peak",     38,  0.8)]
+         ("plain",    15,  4.0),
+         ("meadow",   17,  3.0),
+         ("hill",     21,  2.0),
+         ("mountain", 28,  1.5),
+         ("peak",     35,  0.8)]
 N = len(TILES)
 ALL = (1 << N) - 1
-SAME_BONUS = 5.0       # weight multiplier for each decided neighbour holding the same tile
-SMOOTH_PASSES = 2
+SAME_BONUS = 10.0      # weight multiplier for each decided neighbour holding the same tile
+SMOOTH_PASSES = 5     # blur passes on the heights
 SHARE = [w / sum(t[2] for t in TILES) for _, _, w in TILES]   # target share of each tile
 # COMPAT[t]: bit mask of the tiles allowed next to tile t (itself and the levels just around it)
 COMPAT = [sum(1 << u for u in (t - 1, t, t + 1) if 0 <= u < N) for t in range(N)]
@@ -119,6 +121,12 @@ def to_heights(tiles, max_step):
                   + grid[max(z - 1, 0)][x] + grid[min(z + 1, size - 1)][x]) / 6
                  for x in range(size)] for z in range(size)]
     grid = [[min(MAX_H, max(0, round(h))) for h in row] for row in grid]
+    # Spikes and pits: a cell higher (lower) than all 4 neighbours drops (rises) to the closest one.
+    for _ in range(2):
+        for z in range(size):
+            for x in range(size):
+                nb = [grid[b][a] for a, b in neighbours(size, x, z)]
+                grid[z][x] = max(min(nb), min(max(nb), grid[z][x]))
     # Step rule: lower every cell to at most max_step above its lowest neighbour, until stable.
     # Heights only go down, so this always ends; it turns steep borders into slopes.
     changed = True

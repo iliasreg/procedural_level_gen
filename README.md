@@ -34,4 +34,4 @@ Select the `World` node in `main.tscn` and edit these in the Inspector, then pre
 | `grid_size` | 64 | Map width and depth in cells |
 | `max_step` | 2 | Largest height difference between neighbouring cells |
 
-Colours: blue is water, green is land, white is mountain.
+Colours: green is land, white is mountain, grey is the rock sea floor under the flat blue water.

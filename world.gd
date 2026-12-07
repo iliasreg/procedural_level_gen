@@ -1,12 +1,15 @@
 extends Node3D
 ## Renders a 64x64 height grid as columns of blocks, from the generator picked in `algorithm`.
-## Water (h <= 12), land and mountain (h >= 28) follow the classes in constructive.gd.
+## Cells at or below sea level (h <= 12) are rock sea floor under one flat, see-through water
+## surface; land and mountain (h >= 28) follow the classes in constructive.gd.
 
 const Constructive := preload("res://constructive.gd")
 const Wfc := preload("res://wfc.gd")
 const COLORS := {
-	"water": Color(0.2, 0.42, 0.85), "land": Color(0.36, 0.62, 0.25), "mountain": Color(0.95, 0.96, 1.0),
+	"rock": Color(0.45, 0.44, 0.42), "land": Color(0.36, 0.62, 0.25), "mountain": Color(0.95, 0.96, 1.0),
 }
+const WATER_COLOR := Color(0.2, 0.42, 0.85, 0.7)
+const WATER_Y := Constructive.SEA + 1.3   # just above the top of a sea-level block
 
 @export var world_seed := 1337
 @export_enum("Constructive", "Wave Function Collapse") var algorithm := 0
@@ -46,45 +49,66 @@ func _ready() -> void:
 
 
 func class_of(h: int) -> String:
-	return "water" if h <= Constructive.SEA else ("mountain" if h >= Constructive.MOUNTAIN else "land")
+	return "rock" if h <= Constructive.SEA else ("mountain" if h >= Constructive.MOUNTAIN else "land")
+
+
+## Vertical face of cell (x, z) on side d, from height lo to hi.
+func _side(x: int, z: int, d: Vector3i, lo: float, hi: float) -> Array:
+	if d.x == 1: return [Vector3(x + 1, lo, z), Vector3(x + 1, lo, z + 1), Vector3(x + 1, hi, z + 1), Vector3(x + 1, hi, z)]
+	if d.x == -1: return [Vector3(x, lo, z + 1), Vector3(x, lo, z), Vector3(x, hi, z), Vector3(x, hi, z + 1)]
+	if d.z == 1: return [Vector3(x + 1, lo, z + 1), Vector3(x, lo, z + 1), Vector3(x, hi, z + 1), Vector3(x + 1, hi, z + 1)]
+	return [Vector3(x, lo, z), Vector3(x + 1, lo, z), Vector3(x + 1, hi, z), Vector3(x, hi, z)]
 
 
 ## One column per cell: a top face at its height and side faces down to each lower neighbour.
-## `t` is any generator with `size` and `height(x, z)`.
+## Underwater cells also get a water top at WATER_Y (and water sides on the map edge), in a
+## second, see-through surface. `t` is any generator with `size` and `height(x, z)`.
 func build_mesh(t) -> ArrayMesh:
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	var c := PackedColorArray()
+	var wv := PackedVector3Array()
+	var wn := PackedVector3Array()
+	var wc := PackedColorArray()
 	var sides := [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 	for z in t.size:
 		for x in t.size:
 			var h: int = t.height(x, z)
 			var col: Color = COLORS[class_of(h)]
+			var wet := h <= Constructive.SEA
 			_quad(v, n, c, [Vector3(x, h + 1, z), Vector3(x + 1, h + 1, z), Vector3(x + 1, h + 1, z + 1), Vector3(x, h + 1, z + 1)], Vector3.UP, col)
+			if wet:
+				_quad(wv, wn, wc, [Vector3(x, WATER_Y, z), Vector3(x + 1, WATER_Y, z), Vector3(x + 1, WATER_Y, z + 1), Vector3(x, WATER_Y, z + 1)], Vector3.UP, WATER_COLOR)
 			for d in sides:
-				var nh: int = t.height(x + d.x, z + d.z) if (x + d.x >= 0 and z + d.z >= 0 and x + d.x < t.size and z + d.z < t.size) else 0
-				if nh >= h:
-					continue
-				var lo := float(nh + 1)
-				var hi := float(h + 1)
-				var q: Array
-				if d.x == 1: q = [Vector3(x + 1, lo, z), Vector3(x + 1, lo, z + 1), Vector3(x + 1, hi, z + 1), Vector3(x + 1, hi, z)]
-				elif d.x == -1: q = [Vector3(x, lo, z + 1), Vector3(x, lo, z), Vector3(x, hi, z), Vector3(x, hi, z + 1)]
-				elif d.z == 1: q = [Vector3(x + 1, lo, z + 1), Vector3(x, lo, z + 1), Vector3(x, hi, z + 1), Vector3(x + 1, hi, z + 1)]
-				else: q = [Vector3(x, lo, z), Vector3(x + 1, lo, z), Vector3(x + 1, hi, z), Vector3(x, hi, z)]
-				_quad(v, n, c, q, Vector3(d), col)
+				var inside: bool = x + d.x >= 0 and z + d.z >= 0 and x + d.x < t.size and z + d.z < t.size
+				var nh: int = t.height(x + d.x, z + d.z) if inside else 0
+				if wet and not inside:
+					_quad(wv, wn, wc, _side(x, z, d, h + 1, WATER_Y), Vector3(d), WATER_COLOR)
+				if nh < h:
+					_quad(v, n, c, _side(x, z, d, nh + 1, h + 1), Vector3(d), col)
+	var mesh := ArrayMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	_add_surface(mesh, v, n, c, mat)
+	if not wv.is_empty():
+		var water := StandardMaterial3D.new()
+		water.vertex_color_use_as_albedo = true
+		water.vertex_color_is_srgb = true
+		water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		water.cull_mode = BaseMaterial3D.CULL_DISABLED   # visible from under the surface too
+		_add_surface(mesh, wv, wn, wc, water)
+	return mesh
+
+
+func _add_surface(mesh: ArrayMesh, v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray, mat: Material) -> void:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = v
 	arrays[Mesh.ARRAY_NORMAL] = n
 	arrays[Mesh.ARRAY_COLOR] = c
-	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mesh.surface_set_material(0, mat)
-	return mesh
+	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 
 
 ## Corner order is free: each triangle is flipped if needed so its front face (clockwise
