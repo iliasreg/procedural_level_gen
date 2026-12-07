@@ -85,7 +85,14 @@ func build_mesh(t) -> ArrayMesh:
 				if wet and not inside:
 					_quad(wv, wn, wc, _side(x, z, d, h + 1, WATER_Y), Vector3(d), WATER_COLOR)
 				if nh < h:
-					_quad(v, n, c, _side(x, z, d, nh + 1, h + 1), Vector3(d), col)
+					# below sea level a side is rock, above it the column's own colour
+					var sea_top := float(Constructive.SEA + 1)
+					var lo := float(nh + 1)
+					var hi := float(h + 1)
+					if lo < sea_top:
+						_quad(v, n, c, _side(x, z, d, lo, minf(hi, sea_top)), Vector3(d), COLORS["rock"])
+					if hi > sea_top:
+						_quad(v, n, c, _side(x, z, d, maxf(lo, sea_top), hi), Vector3(d), col)
 	var mesh := ArrayMesh.new()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
