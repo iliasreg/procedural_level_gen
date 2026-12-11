@@ -1,18 +1,26 @@
 """Search-based terrain generation (brief section 2.3): hill climbing and a genetic algorithm.
 
 A whole terrain (a height grid) is one point in a huge search space. The fitness function
-scores any terrain from 0 (bad) to 1 (good); both algorithms look for a high score. They get the
-same number of fitness evaluations, start from random noise, and are compared with the
-constructive baseline. The results (30 snapshots per run) go to data/search_results.json,
-which the Godot viewer replays.
+scores any terrain from 0 (bad) to 1 (good); both algorithms look for a high score.
 
-    python search.py                          # about 2 minutes
-    python search.py --evals 50000 --seed 7
+Fair comparison: for each seed, both algorithms start from the same 30 random-noise grids
+(hill climbing from the best one, the genetic algorithm from the best 10; both pay the same 30
+evaluations to choose), get the same budget of fitness evaluations, and use the same set of
+local changes ("moves"). A third run, the genetic algorithm without crossover, shows whether
+crossover actually helps. The
+constructive baseline is scored with the same function. Everything is repeated over several
+seeds, so the report can give a mean and a spread instead of one lucky run.
+
+    python search.py                              # 10 seeds, 200 000 evaluations each
+    python search.py --seeds 101 102 --evals 50000 --out /tmp/test.json
 """
 import argparse
 import json
+import math
 import os
 import random
+import time
+from multiprocessing import get_context
 
 import numpy as np
 
@@ -22,7 +30,15 @@ SIZE = 64
 MAX_STEP = 2                                           # neighbours should differ by at most this
 TARGET = np.array([0.30, 0.55, 0.15])                  # wanted share of water, land, mountain
 WEIGHTS = {"proportions": 0.3, "smooth": 0.4, "isolated": 0.15, "spawn": 0.15}
+POOL = 30                                              # random grids both algorithms choose their start from
+POP = 10                                               # genetic algorithm population
+MUTATIONS = (4, 10)                                    # moves applied to each child
+CURVE_POINTS = 100                                     # fitness-curve samples per run
+SNAPSHOTS = 40                                         # grids saved per run, for the viewer
+MOVE_WEIGHTS = (("nudge", 0.2), ("smooth_cell", 0.3), ("smooth_block", 0.25), ("hill", 0.25))
 
+
+# ---------------------------------------------------------------- fitness
 
 def classes(grid):
     """0 = water, 1 = land, 2 = mountain, per cell."""
@@ -35,14 +51,17 @@ def fitness_terms(grid):
     every neighbour equal and leave the search blind)."""
     cl = classes(grid)
 
-    # 1. Proportions: how close are the water/land/mountain shares to the target?
+    # 1. Mix: how close are the water/land/mountain shares to the target?
     share = np.bincount(cl.ravel(), minlength=3) / cl.size
     proportions = 1 - np.abs(share - TARGET).sum() / 2
 
-    # 2. Smoothness: the average height jump between neighbouring cells. Every smaller jump scores
-    #    higher, so tall spikes are never free.
-    mean_step = (np.abs(np.diff(grid, axis=0)).mean() + np.abs(np.diff(grid, axis=1)).mean()) / 2
-    smooth = 1 / (1 + mean_step)        # 1 when flat, never exactly 0, so there is always a gradient
+    # 2. Smoothness: average height jump between neighbouring cells, plus an extra charge for
+    #    "cliffs" (jumps above MAX_STEP). Every smaller jump scores higher, so tall spikes are
+    #    never free and a map made only of gentle slopes scores close to 1.
+    dz, dx = np.abs(np.diff(grid, axis=0)), np.abs(np.diff(grid, axis=1))
+    mean_step = (dz.mean() + dx.mean()) / 2
+    cliffs = ((dz > MAX_STEP).mean() + (dx > MAX_STEP).mean()) / 2
+    smooth = 1 / (1 + mean_step + 10 * cliffs)
 
     # 3. Isolated cells: a cell whose class matches none of its 4 neighbours (a lone puddle).
     mid = cl[1:-1, 1:-1]
@@ -55,7 +74,8 @@ def fitness_terms(grid):
     # Average, not product: a product is 0 until both hold, which gives the search no direction.
     spawn = ((block_cl == 1).mean() + max(0.0, 1 - (block.max() - block.min()) / 8)) / 2
 
-    return {"proportions": proportions, "smooth": smooth, "isolated": isolated, "spawn": spawn}
+    return {"proportions": float(proportions), "smooth": float(smooth),
+            "isolated": float(isolated), "spawn": float(spawn)}
 
 
 def fitness(grid):
@@ -63,106 +83,237 @@ def fitness(grid):
     return sum(WEIGHTS[k] * v for k, v in terms.items())
 
 
-SNAPSHOTS = 30   # grids saved along each run, so Godot can replay the search
+# ---------------------------------------------------------------- moves (the neighbourhood)
+# A move changes a grid a little. Hill climbing proposes one move per step; the genetic
+# algorithm uses the same moves as mutation. Different sizes let the search both polish
+# single cells and reshape whole hills.
 
+def move_nudge(g, rng):
+    """One cell goes up or down by 1-2."""
+    n = g.shape[0]
+    x, z = rng.randrange(n), rng.randrange(n)
+    g[z, x] = min(c.MAX_H, max(0, g[z, x] + rng.choice((-2, -1, 1, 2))))
+
+
+def move_smooth_cell(g, rng):
+    """One cell takes the average of its 4 neighbours (removes a spike or a pit)."""
+    n = g.shape[0]
+    x, z = rng.randrange(n), rng.randrange(n)
+    near = [g[zz, xx] for zz, xx in ((z - 1, x), (z + 1, x), (z, x - 1), (z, x + 1)) if 0 <= zz < n and 0 <= xx < n]
+    g[z, x] = int(round(sum(near) / len(near)))
+
+
+def move_smooth_block(g, rng):
+    """A square patch (3-8 cells wide) is replaced by its 3x3 box blur."""
+    n = g.shape[0]
+    k = rng.randint(3, 8)
+    x0, z0 = rng.randrange(n - k + 1), rng.randrange(n - k + 1)
+    pad = np.pad(g, 1, mode="edge")
+    blur = sum(pad[1 + dz:1 + dz + n, 1 + dx:1 + dx + n] for dz in (-1, 0, 1) for dx in (-1, 0, 1)) / 9.0
+    g[z0:z0 + k, x0:x0 + k] = np.rint(blur[z0:z0 + k, x0:x0 + k]).astype(g.dtype)
+
+
+def move_hill(g, rng):
+    """Raise a round hill (or dig a basin): a cone of radius 3-10 and peak change 2-8."""
+    n = g.shape[0]
+    r = rng.randint(3, 10)
+    cx, cz = rng.randrange(n), rng.randrange(n)
+    peak = rng.choice((-1, 1)) * rng.randint(2, 8)
+    z0, z1, x0, x1 = max(0, cz - r), min(n, cz + r + 1), max(0, cx - r), min(n, cx + r + 1)
+    zz, xx = np.mgrid[z0:z1, x0:x1]
+    cone = np.clip(1 - np.hypot(zz - cz, xx - cx) / r, 0, None)
+    g[z0:z1, x0:x1] = np.clip(g[z0:z1, x0:x1] + np.rint(peak * cone).astype(g.dtype), 0, c.MAX_H)
+
+
+MOVES = {"nudge": move_nudge, "smooth_cell": move_smooth_cell, "smooth_block": move_smooth_block, "hill": move_hill}
+
+
+def random_move(g, rng):
+    name = rng.choices([m for m, _ in MOVE_WEIGHTS], [w for _, w in MOVE_WEIGHTS])[0]
+    MOVES[name](g, rng)
+
+
+# ---------------------------------------------------------------- recording
 
 def snapshot(grid, evals):
     terms = fitness_terms(grid)
-    return {"evals": evals, "fitness": sum(WEIGHTS[k] * v for k, v in terms.items()),
+    return {"evals": int(evals), "fitness": sum(WEIGHTS[k] * v for k, v in terms.items()),
             "terms": terms, "grid": grid.tolist()}
 
 
-def nudge(grid, rng, cells):
-    """Change `cells` random cells by -2, -1, +1 or +2 (clamped to the height range)."""
-    n = grid.shape[0]
-    for _ in range(cells):
-        x, z = rng.randrange(n), rng.randrange(n)
-        grid[z, x] = min(c.MAX_H, max(0, grid[z, x] + rng.choice((-2, -1, 1, 2))))
+class Recorder:
+    """Collects a fitness curve (cheap, many points) and grid snapshots (few, spaced densely
+    at the start where most of the progress happens)."""
+
+    def __init__(self, evals):
+        self.evals = evals
+        self.curve_at = [round(evals * k / CURVE_POINTS) for k in range(CURVE_POINTS + 1)]
+        self.snap_at = [round(evals * (k / SNAPSHOTS) ** 2) for k in range(SNAPSHOTS + 1)]
+        self.curve, self.snaps = [], []
+
+    def update(self, used, grid, score):
+        while len(self.curve) < len(self.curve_at) and used >= self.curve_at[len(self.curve)]:
+            self.curve.append(score)
+        while len(self.snaps) < len(self.snap_at) and used >= self.snap_at[len(self.snaps)]:
+            self.snaps.append(snapshot(grid, used))
+
+    def finish(self, grid, score):
+        self.update(self.evals, grid, score)      # fill the tail with the final state
+        self.snaps[-1]["evals"] = self.evals
 
 
-def hill_climb(grid, evals, rng):
-    """Hill climbing: nudge one cell, keep it unless the score drops. One evaluation per step."""
-    best = fitness(grid)
-    snaps = [snapshot(grid, 0)]
-    for i in range(1, evals + 1):
-        x, z = rng.randrange(grid.shape[0]), rng.randrange(grid.shape[0])
-        old = grid[z, x]
-        grid[z, x] = min(c.MAX_H, max(0, old + rng.choice((-2, -1, 1, 2))))
-        score = fitness(grid)
-        if score >= best:        # not worse: keep (plateaus are fine)
-            best = score
-        else:
-            grid[z, x] = old     # worse: undo
-        if i % (evals // SNAPSHOTS) == 0:
-            snaps.append(snapshot(grid, i))
-    return snaps
+# ---------------------------------------------------------------- the two algorithms
+
+def hill_climb(start, best, evals, rng, rec):
+    """Hill climbing: propose one move, keep it unless the score drops. One evaluation per step."""
+    g = start.copy()
+    used = POOL                                   # choosing the start already cost POOL evaluations
+    rec.update(0, g, best)
+    while used < evals:
+        cand = g.copy()
+        random_move(cand, rng)
+        score = fitness(cand)
+        used += 1
+        if score >= best:                         # not worse: keep (plateaus are fine)
+            g, best = cand, score
+        rec.update(used, g, best)
+    rec.finish(g, best)
 
 
 def crossover(a, b, rng):
-    """Child = copy of parent a with a random rectangle (a quarter to half of each side)
-    taken from parent b."""
+    """Child = parent a with a random rectangle (a quarter to half of each side) taken from
+    parent b, either copied or averaged with a (averaging blends the seam)."""
     n = a.shape[0]
     w, h = rng.randint(n // 4, n // 2), rng.randint(n // 4, n // 2)
     x0, z0 = rng.randrange(n - w + 1), rng.randrange(n - h + 1)
     child = a.copy()
-    child[z0:z0 + h, x0:x0 + w] = b[z0:z0 + h, x0:x0 + w]
+    if rng.random() < 0.5:
+        child[z0:z0 + h, x0:x0 + w] = b[z0:z0 + h, x0:x0 + w]
+    else:
+        child[z0:z0 + h, x0:x0 + w] = np.rint((a[z0:z0 + h, x0:x0 + w] + b[z0:z0 + h, x0:x0 + w]) / 2).astype(a.dtype)
     return child
 
 
-def tournament(pop, scores, rng, k=3):
+def tournament(scores, rng, k=3):
     """Selection: draw k random individuals, the best of them becomes a parent. Better grids
     are chosen more often, but a weak grid can still win a draw of weak competitors."""
-    return pop[max(rng.sample(range(len(pop)), k), key=lambda i: scores[i])]
+    return max(rng.sample(range(len(scores)), k), key=lambda i: scores[i])
 
 
-def genetic(pop, evals, rng, mutation_cells=3):
-    """Genetic algorithm. Each generation: pick parents by tournament, cross them over,
-    mutate the children, then keep the best individuals of parents + children."""
-    size = len(pop)
-    scores = [fitness(g) for g in pop]
-    used = size
-    snaps = [snapshot(pop[scores.index(max(scores))], used)]
-    next_snap = evals // SNAPSHOTS
-    while used + size <= evals:
+def genetic(pop, scores, evals, rng, rec, mutations=MUTATIONS, cross_p=1.0):
+    """Genetic algorithm. Each generation: pick parents by tournament, cross them over (with
+    probability cross_p, else clone a parent), mutate the children with a few moves, then keep
+    the best individuals of parents + children."""
+    used = POOL                                   # choosing the population already cost POOL evaluations
+    rec.update(0, pop[0], scores[0])
+    while used + len(pop) <= evals:
         children = []
-        for _ in range(size):
-            child = crossover(tournament(pop, scores, rng), tournament(pop, scores, rng), rng)
-            nudge(child, rng, mutation_cells)
+        for _ in range(len(pop)):
+            pa, pb = pop[tournament(scores, rng)], pop[tournament(scores, rng)]
+            child = crossover(pa, pb, rng) if rng.random() < cross_p else pa.copy()
+            for _ in range(rng.randint(*mutations)):
+                random_move(child, rng)
             children.append(child)
         child_scores = [fitness(g) for g in children]
-        used += size
-        ranked = sorted(zip(scores + child_scores, range(2 * size), pop + children), key=lambda r: -r[0])[:size]
-        scores = [r[0] for r in ranked]
-        pop = [r[2] for r in ranked]
-        if used >= next_snap:
-            snaps.append(snapshot(pop[0], used))
-            next_snap += evals // SNAPSHOTS
-    return snaps
+        used += len(pop)
+        ranked = sorted(zip(scores + child_scores, range(2 * len(pop)), pop + children), key=lambda r: -r[0])[:len(pop)]
+        scores, pop = [r[0] for r in ranked], [r[2] for r in ranked]
+        rec.update(used, pop[0], scores[0])
+    rec.finish(pop[0], scores[0])
+
+
+# ---------------------------------------------------------------- experiment
+
+def start_population(seed):
+    """The same POOL random-noise grids for every algorithm run with this seed, best first."""
+    gen = np.random.default_rng(seed)
+    pool = [gen.integers(0, c.MAX_H + 1, size=(SIZE, SIZE)) for _ in range(POOL)]
+    scored = sorted(((fitness(g), i) for i, g in enumerate(pool)), reverse=True)
+    return [pool[i] for _, i in scored], [s for s, _ in scored]
+
+
+def run_one(job):
+    algo, seed, evals = job
+    t0 = time.time()
+    pool, scores = start_population(seed)
+    rng = random.Random(seed * 7919 + len(algo))
+    rec = Recorder(evals)
+    if algo == "hill_climbing":
+        hill_climb(pool[0], scores[0], evals, rng, rec)
+    elif algo == "genetic":
+        genetic(pool[:POP], scores[:POP], evals, rng, rec)
+    else:                                         # genetic_no_crossover: clones + mutation only
+        genetic(pool[:POP], scores[:POP], evals, rng, rec, cross_p=0.0)
+    return algo, seed, {"curve": rec.curve, "snaps": rec.snaps, "seconds": time.time() - t0}
+
+
+def mean_std(values):
+    a = np.array(values, dtype=float)
+    return float(a.mean()), float(a.std(ddof=1)) if len(a) > 1 else 0.0
+
+
+def summarise(finals_terms):
+    """finals_terms: list of (fitness, terms) per seed -> mean/std of fitness and each term."""
+    fit = [f for f, _ in finals_terms]
+    out = {"final": fit}
+    out["mean"], out["std"] = mean_std(fit)
+    out["terms_mean"] = {k: mean_std([t[k] for _, t in finals_terms])[0] for k in WEIGHTS}
+    out["terms_std"] = {k: mean_std([t[k] for _, t in finals_terms])[1] for k in WEIGHTS}
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--evals", type=int, default=200_000, help="fitness evaluations each algorithm may use")
-    ap.add_argument("--seed", type=int, default=1337)
-    ap.add_argument("--population", type=int, default=30)
+    ap.add_argument("--evals", type=int, default=200_000, help="fitness evaluations each run may use")
+    ap.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 11)))
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "search_results.json"))
     args = ap.parse_args()
 
-    nprng = np.random.default_rng(args.seed)
-    random_grid = lambda: nprng.integers(0, c.MAX_H + 1, size=(SIZE, SIZE))
-    results = {
-        "constructive": [snapshot(np.array(c.generate(SIZE, MAX_STEP, args.seed)), 0)],
-        "hill_climbing": hill_climb(random_grid(), args.evals, random.Random(args.seed)),
-        "genetic": genetic([random_grid() for _ in range(args.population)], args.evals, random.Random(args.seed)),
-    }
-    print(f"{'algorithm':<15}{'start':>8}{'final':>8}   final terms")
-    for name, snaps in results.items():
-        last = snaps[-1]
-        print(f"{name:<15}{snaps[0]['fitness']:>8.3f}{last['fitness']:>8.3f}   "
-              + "  ".join(f"{k} {v:.2f}" for k, v in last["terms"].items()))
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    algos = ("hill_climbing", "genetic", "genetic_no_crossover")
+    jobs = [(a, s, args.evals) for s in args.seeds for a in algos]
+    runs = {a: {} for a in algos}
+    with get_context("fork").Pool(args.workers) as pool:
+        for algo, seed, res in pool.imap_unordered(run_one, jobs):
+            runs[algo][seed] = res
+            print(f"  {algo:<14} seed {seed:<4} final {res['snaps'][-1]['fitness']:.3f}  ({res['seconds']:.0f}s)", flush=True)
+
+    base = {}
+    for s in args.seeds:
+        grid = np.array(c.generate(SIZE, MAX_STEP, s))
+        base[s] = snapshot(grid, 0)
+
+    summary = {"constructive": summarise([(base[s]["fitness"], base[s]["terms"]) for s in args.seeds])}
+    curves = {}
+    for algo in runs:
+        summary[algo] = summarise([(runs[algo][s]["snaps"][-1]["fitness"], runs[algo][s]["snaps"][-1]["terms"]) for s in args.seeds])
+        mat = np.array([runs[algo][s]["curve"] for s in args.seeds])
+        curves[algo] = {"mean": mat.mean(0).tolist(), "std": (mat.std(0, ddof=1) if len(args.seeds) > 1 else np.zeros(mat.shape[1])).tolist()}
+    curves["constructive"] = {"mean": summary["constructive"]["mean"], "std": summary["constructive"]["std"]}
+    for algo in runs:
+        summary[algo]["beats_baseline"] = int(sum(f > b for f, b in zip(summary[algo]["final"], summary["constructive"]["final"])))
+
+    # The viewer replays one seed: the one whose hill-climbing result is the median.
+    ranked = sorted(args.seeds, key=lambda s: runs["hill_climbing"][s]["snaps"][-1]["fitness"])
+    showcase = ranked[len(ranked) // 2]
+    results = {"constructive": [base[showcase]],
+               "hill_climbing": runs["hill_climbing"][showcase]["snaps"],
+               "genetic": runs["genetic"][showcase]["snaps"],
+               "genetic_no_crossover": runs["genetic_no_crossover"][showcase]["snaps"]}
+
+    print(f"\n{'':<22}{'mean':>8}{'std':>8}{'min':>8}{'max':>8}   beats baseline   mean terms")
+    for name in ("constructive", "hill_climbing", "genetic", "genetic_no_crossover"):
+        s = summary[name]
+        print(f"{name:<22}{s['mean']:>8.3f}{s['std']:>8.3f}{min(s['final']):>8.3f}{max(s['final']):>8.3f}"
+              f"   {str(s.get('beats_baseline', '-')) + '/' + str(len(args.seeds)):<14}"
+              + "  ".join(f"{k} {v:.2f}" for k, v in s["terms_mean"].items()))
+    print(f"showcase seed (median hill climbing): {showcase}")
+
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w") as f:
-        json.dump({"size": SIZE, "evals": args.evals, "seed": args.seed, "results": results}, f, separators=(",", ":"))
+        json.dump({"size": SIZE, "evals": args.evals, "seeds": args.seeds, "showcase_seed": showcase,
+                   "weights": WEIGHTS, "target": TARGET.tolist(), "summary": summary, "curves": curves,
+                   "results": results}, f, separators=(",", ":"))
 
 
 if __name__ == "__main__":

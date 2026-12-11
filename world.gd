@@ -1,21 +1,25 @@
 extends Node3D
 ## Viewer for the terrain algorithms: shows a height grid as lit block columns with water,
 ## a stats panel and a fitness-over-evaluations chart.
-## Keys 1-3 pick an algorithm from data/search_results.json (made by algorithms/search.py),
+## Keys 1-4 pick an algorithm from data/search_results.json (made by algorithms/search.py),
 ## Left/Right scrub through the saved snapshots of its run, P plays the run,
 ## 0 shows the Godot port of the constructive generator (settings below).
+## The chart shows the mean over all seeds with a shaded band for the spread; the terrain is one
+## showcase seed (the median one).
 ## The camera orbits the terrain; C toggles that, and WASD / click switch to free flight.
 
 const Constructive := preload("res://constructive.gd")
 const RESULTS := "res://data/search_results.json"
-const NAMES := {"constructive": "Constructive", "hill_climbing": "Hill climbing", "genetic": "Genetic algorithm"}
+const NAMES := {"constructive": "Constructive", "hill_climbing": "Hill climbing", "genetic": "Genetic algorithm", "genetic_no_crossover": "Genetic, no crossover"}
 const BLURBS := {
 	"constructive": "hand-written rules, one cell after the other",
 	"hill_climbing": "nudge one cell, keep it unless the score drops",
-	"genetic": "30 terrains: selection, crossover, mutation",
+	"genetic": "10 terrains: selection, crossover, mutation",
+	"genetic_no_crossover": "same, but children are mutated clones",
 }
 const ALGO_COLORS := {
 	"constructive": Color(0.45, 0.85, 0.78), "hill_climbing": Color(1.0, 0.66, 0.2), "genetic": Color(0.74, 0.54, 1.0),
+	"genetic_no_crossover": Color(0.95, 0.45, 0.65),
 }
 const TERM_LABELS := {
 	"proportions": "water / land / mountain mix", "smooth": "smooth slopes",
@@ -41,7 +45,11 @@ var mesh_node := MeshInstance3D.new()
 var water_node := MeshInstance3D.new()
 
 var results := {}          # algorithm key -> Array of snapshots {evals, fitness, terms, grid}
-var order := ["constructive", "hill_climbing", "genetic"]
+var order := ["constructive", "hill_climbing", "genetic", "genetic_no_crossover"]
+var summary := {}           # algorithm key -> mean/std/final over all seeds
+var curves := {}            # algorithm key -> {mean: [...], std: [...]} over all seeds
+var showcase_seed := 0
+var seed_count := 0
 var algo := 1               # index into order; -1 = Godot constructive
 var snap := 0
 var playing := false
@@ -59,6 +67,7 @@ var blurb_l := Label.new()
 var fit_l := Label.new()
 var base_l := Label.new()
 var sub_l := Label.new()
+var avg_l := Label.new()
 var hint_l := Label.new()
 var info_box := VBoxContainer.new()
 var term_rows := {}         # term key -> {"bar": ProgressBar, "fill": StyleBoxFlat, "value": Label}
@@ -88,6 +97,11 @@ func _ready() -> void:
 	if FileAccess.file_exists(RESULTS):
 		var data = JSON.parse_string(FileAccess.get_file_as_string(RESULTS))
 		results = data["results"]
+		summary = data["summary"]
+		curves = data["curves"]
+		showcase_seed = int(data["showcase_seed"])
+		seed_count = int(data["seeds"].size())
+		chart_range.z = float(data["evals"])
 		_compute_chart_range()
 	else:
 		algo = -1   # no results file yet: run algorithms/search.py
@@ -276,6 +290,8 @@ func _build_hud() -> void:
 	info_box.add_child(base_l)
 	_small(sub_l, 13, Color(1, 1, 1, 0.5))
 	info_box.add_child(sub_l)
+	_small(avg_l, 15, Color(1, 1, 1, 0.92))
+	info_box.add_child(avg_l)
 
 	for key in TERM_LABELS:
 		var row := HBoxContainer.new()
@@ -347,6 +363,7 @@ func update_hud() -> void:
 		term_rows[key]["row"].visible = has
 	fit_l.visible = has
 	base_l.visible = has
+	avg_l.visible = has and order[algo] != "constructive"
 	chart_panel.visible = has
 	if has:
 		var key: String = order[algo]
@@ -356,8 +373,15 @@ func update_hud() -> void:
 		blurb_l.text = BLURBS[key]
 		fit_l.text = "%.3f" % s["fitness"]
 		var base: float = results["constructive"][0]["fitness"]
-		base_l.text = "fitness   (constructive baseline %.3f, %+.3f)" % [base, float(s["fitness"]) - base]
-		sub_l.text = "snapshot %d of %d  ·  %s evaluations" % [snap + 1, snapshots().size(), commas(int(s["evals"]))]
+		base_l.text = "fitness of this run   (baseline %.3f)" % base
+		if key == "constructive":
+			base_l.text = "fitness of this terrain"
+		sub_l.text = "seed %d  ·  snapshot %d of %d  ·  %s evaluations" % [showcase_seed, snap + 1, snapshots().size(), commas(int(s["evals"]))]
+		if summary.has(key):
+			var sm: Dictionary = summary[key]
+			avg_l.text = "over %d seeds:  %.3f ± %.3f" % [seed_count, float(sm["mean"]), float(sm["std"])]
+			if sm.has("beats_baseline"):
+				avg_l.text += "   (beats baseline %d/%d)" % [int(sm["beats_baseline"]), seed_count]
 		for t in term_rows:
 			var val: float = s["terms"][t]
 			term_rows[t]["bar"].value = val
@@ -368,20 +392,25 @@ func update_hud() -> void:
 		title_l.add_theme_color_override("font_color", ALGO_COLORS["constructive"])
 		blurb_l.text = BLURBS["constructive"]
 		sub_l.text = "seed %d  ·  %d x %d cells" % [world_seed, grid_size, grid_size]
-	hint_l.text = "[1] constructive  [2] hill climbing  [3] genetic  [0] Godot port     [Left/Right] step  [P] play%s     [C] orbit%s  [WASD Space Shift] fly  [click] look  [Esc] release" % [
+	hint_l.text = "[1] constructive  [2] hill climbing  [3] genetic  [4] no crossover  [0] Godot port     [Left/Right] step  [P] play%s     [C] orbit%s  [WASD Space Shift] fly  [click] look  [Esc] release" % [
 		" (on)" if playing else "", " (on)" if orbit else ""]
 
 
 func _compute_chart_range() -> void:
 	var lo := 1.0
 	var hi := 0.0
-	var xmax := 1.0
-	for key in results:
-		for s in results[key]:
-			lo = minf(lo, float(s["fitness"]))
-			hi = maxf(hi, float(s["fitness"]))
-			xmax = maxf(xmax, float(s["evals"]))
-	chart_range = Vector3(floorf(lo * 10.0) / 10.0, ceilf(hi * 10.0) / 10.0 + 0.05, xmax)
+	for key in curves:
+		var m = curves[key]["mean"]
+		var sd = curves[key]["std"]
+		if m is Array:
+			for i in m.size():
+				lo = minf(lo, float(m[i]) - float(sd[i]))
+				hi = maxf(hi, float(m[i]) + float(sd[i]))
+		else:
+			lo = minf(lo, float(m))
+			hi = maxf(hi, float(m))
+	chart_range.x = floorf(lo * 10.0) / 10.0
+	chart_range.y = ceilf(hi * 10.0) / 10.0 + 0.05
 
 
 func _draw_chart() -> void:
@@ -391,9 +420,8 @@ func _draw_chart() -> void:
 	var sz := chart.size
 	var plot := Rect2(40, 34, sz.x - 52, sz.y - 34 - 28)
 	var white := Color(1, 1, 1, 0.75)
-	chart.draw_string(font, Vector2(0, 14), "Fitness over evaluations", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color.WHITE)
+	chart.draw_string(font, Vector2(0, 14), "Fitness over evaluations  (mean of %d seeds, band = spread)" % seed_count, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 	var y_of := func(f: float) -> float: return plot.end.y - (f - chart_range.x) / (chart_range.y - chart_range.x) * plot.size.y
-	var x_of := func(e: float) -> float: return plot.position.x + e / chart_range.z * plot.size.x
 	var f := ceilf(chart_range.x * 10.0) / 10.0
 	while f <= chart_range.y:
 		var yy: float = y_of.call(f)
@@ -403,26 +431,38 @@ func _draw_chart() -> void:
 	chart.draw_string(font, Vector2(plot.position.x, sz.y - 6), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
 	chart.draw_string(font, Vector2(plot.end.x - 70, sz.y - 6), "%s evals" % commas(int(chart_range.z)), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
 
-	var base: float = results["constructive"][0]["fitness"]
+	var base: float = curves["constructive"]["mean"]
 	var by: float = y_of.call(base)
 	var xx := plot.position.x
 	while xx < plot.end.x:   # dashed baseline
 		chart.draw_line(Vector2(xx, by), Vector2(minf(xx + 6.0, plot.end.x), by), ALGO_COLORS["constructive"], 1.5)
 		xx += 11.0
 	var lx := plot.position.x
-	for key in ["constructive", "hill_climbing", "genetic"]:
+	for key in order:
 		chart.draw_rect(Rect2(lx, 22, 10, 10), ALGO_COLORS[key])
-		var label: String = "baseline" if key == "constructive" else NAMES[key]
+		var label: String = "baseline" if key == "constructive" else NAMES[key].replace("Genetic algorithm", "Genetic").replace("Genetic, no crossover", "No crossover").replace("Hill climbing", "Hill climb")
 		chart.draw_string(font, Vector2(lx + 14, 31), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
-		lx += 14.0 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 14.0
-	for key in ["hill_climbing", "genetic"]:
-		var pts := PackedVector2Array()
-		for s in results[key]:
-			pts.append(Vector2(x_of.call(float(s["evals"])), y_of.call(float(s["fitness"]))))
-		chart.draw_polyline(pts, ALGO_COLORS[key], 2.5, true)
+		lx += 14.0 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 12.0
+	for key in ["genetic_no_crossover", "genetic", "hill_climbing"]:
+		var m: Array = curves[key]["mean"]
+		var sd: Array = curves[key]["std"]
+		var upper := PackedVector2Array()
+		var lower := PackedVector2Array()
+		var line := PackedVector2Array()
+		for i in m.size():
+			var px := plot.position.x + float(i) / (m.size() - 1) * plot.size.x
+			upper.append(Vector2(px, y_of.call(float(m[i]) + float(sd[i]))))
+			lower.append(Vector2(px, y_of.call(float(m[i]) - float(sd[i]))))
+			line.append(Vector2(px, y_of.call(float(m[i]))))
+		lower.reverse()
+		var band: Color = ALGO_COLORS[key]
+		band.a = 0.16
+		chart.draw_colored_polygon(upper + lower, band)
+		chart.draw_polyline(line, ALGO_COLORS[key], 2.5, true)
+	# marker for the snapshot on screen: the showcase seed's own score at this point
 	if algo >= 0 and order[algo] != "constructive":
 		var s: Dictionary = snapshots()[snap]
-		var p := Vector2(x_of.call(float(s["evals"])), y_of.call(float(s["fitness"])))
+		var p := Vector2(plot.position.x + float(s["evals"]) / chart_range.z * plot.size.x, y_of.call(float(s["fitness"])))
 		chart.draw_line(Vector2(p.x, plot.position.y), Vector2(p.x, plot.end.y), Color(1, 1, 1, 0.35), 1.0)
 		chart.draw_circle(p, 5.0, Color.WHITE)
 		chart.draw_circle(p, 3.5, ALGO_COLORS[order[algo]])
@@ -501,6 +541,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_1: pick(0)
 			KEY_2: pick(1)
 			KEY_3: pick(2)
+			KEY_4: pick(3)
 			KEY_LEFT: step(-1)
 			KEY_RIGHT: step(1)
 			KEY_C: set_orbit(not orbit)
