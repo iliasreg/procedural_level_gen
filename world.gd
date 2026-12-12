@@ -3,23 +3,27 @@ extends Node3D
 ## a stats panel and a fitness-over-evaluations chart.
 ## Keys 1-4 pick an algorithm from data/search_results.json (made by algorithms/search.py),
 ## Left/Right scrub through the saved snapshots of its run, P plays the run,
-## 0 shows the Godot port of the constructive generator (settings below).
+## 5 shows the Wave Function Collapse generator, scored on the same seeds (a single terrain, no
+## search, so it is a flat line on the chart like the baseline).
+## 0 / 9 show the Godot ports of the constructive / WFC generators (settings below).
 ## The chart shows the mean over all seeds with a shaded band for the spread; the terrain is one
 ## showcase seed (the median one).
 ## The camera orbits the terrain; C toggles that, and WASD / click switch to free flight.
 
 const Constructive := preload("res://constructive.gd")
+const Wfc := preload("res://wfc.gd")
 const RESULTS := "res://data/search_results.json"
-const NAMES := {"constructive": "Constructive", "hill_climbing": "Hill climbing", "genetic": "Genetic algorithm", "genetic_no_crossover": "Genetic, no crossover"}
+const NAMES := {"constructive": "Constructive", "hill_climbing": "Hill climbing", "genetic": "Genetic algorithm", "genetic_no_crossover": "Genetic, no crossover", "wfc": "Wave Function Collapse"}
 const BLURBS := {
 	"constructive": "hand-written rules, one cell after the other",
 	"hill_climbing": "nudge one cell, keep it unless the score drops",
 	"genetic": "10 terrains: selection, crossover, mutation",
 	"genetic_no_crossover": "same, but children are mutated clones",
+	"wfc": "tiles collapse one by one, neighbours must fit",
 }
 const ALGO_COLORS := {
 	"constructive": Color(0.45, 0.85, 0.78), "hill_climbing": Color(1.0, 0.66, 0.2), "genetic": Color(0.74, 0.54, 1.0),
-	"genetic_no_crossover": Color(0.95, 0.45, 0.65),
+	"genetic_no_crossover": Color(0.95, 0.45, 0.65), "wfc": Color(0.55, 0.8, 1.0),
 }
 const TERM_LABELS := {
 	"proportions": "water / land / mountain mix", "smooth": "smooth slopes",
@@ -45,12 +49,12 @@ var mesh_node := MeshInstance3D.new()
 var water_node := MeshInstance3D.new()
 
 var results := {}          # algorithm key -> Array of snapshots {evals, fitness, terms, grid}
-var order := ["constructive", "hill_climbing", "genetic", "genetic_no_crossover"]
+var order := ["constructive", "hill_climbing", "genetic", "genetic_no_crossover", "wfc"]
 var summary := {}           # algorithm key -> mean/std/final over all seeds
 var curves := {}            # algorithm key -> {mean: [...], std: [...]} over all seeds
 var showcase_seed := 0
 var seed_count := 0
-var algo := 1               # index into order; -1 = Godot constructive
+var algo := 1               # index into order; -1 = Godot constructive port, -2 = Godot WFC port
 var snap := 0
 var playing := false
 var play_timer := 0.0
@@ -142,8 +146,10 @@ func snapshots() -> Array:
 
 
 func current_rows() -> Array:
-	if algo < 0:
+	if algo == -1:
 		return Constructive.new(grid_size, max_step, world_seed).rows
+	if algo == -2:
+		return Wfc.new(grid_size, max_step, world_seed).rows
 	return snapshots()[snap]["grid"]
 
 
@@ -376,6 +382,8 @@ func update_hud() -> void:
 		base_l.text = "fitness of this run   (baseline %.3f)" % base
 		if key == "constructive":
 			base_l.text = "fitness of this terrain"
+		elif key == "wfc":
+			base_l.text = "fitness of this terrain   (baseline %.3f)" % base
 		sub_l.text = "seed %d  ·  snapshot %d of %d  ·  %s evaluations" % [showcase_seed, snap + 1, snapshots().size(), commas(int(s["evals"]))]
 		if summary.has(key):
 			var sm: Dictionary = summary[key]
@@ -388,11 +396,12 @@ func update_hud() -> void:
 			term_rows[t]["fill"].bg_color = Color(0.92, 0.38, 0.3).lerp(Color(0.38, 0.82, 0.5), val)
 			term_rows[t]["value"].text = "%.2f" % val
 	else:
-		title_l.text = "Constructive (Godot port)"
-		title_l.add_theme_color_override("font_color", ALGO_COLORS["constructive"])
-		blurb_l.text = BLURBS["constructive"]
+		var port: String = "constructive" if algo == -1 else "wfc"
+		title_l.text = NAMES[port] + " (Godot port)"
+		title_l.add_theme_color_override("font_color", ALGO_COLORS[port])
+		blurb_l.text = BLURBS[port]
 		sub_l.text = "seed %d  ·  %d x %d cells" % [world_seed, grid_size, grid_size]
-	hint_l.text = "[1] constructive  [2] hill climbing  [3] genetic  [4] no crossover  [0] Godot port     [Left/Right] step  [P] play%s     [C] orbit%s  [WASD Space Shift] fly  [click] look  [Esc] release" % [
+	hint_l.text = "[1] constructive  [2] hill climbing  [3] genetic  [4] no crossover  [5] WFC  [0] [9] Godot ports     [Left/Right] step  [P] play%s     [C] orbit%s  [WASD Space Shift] fly  [click] look  [Esc] release" % [
 		" (on)" if playing else "", " (on)" if orbit else ""]
 
 
@@ -431,16 +440,16 @@ func _draw_chart() -> void:
 	chart.draw_string(font, Vector2(plot.position.x, sz.y - 6), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
 	chart.draw_string(font, Vector2(plot.end.x - 70, sz.y - 6), "%s evals" % commas(int(chart_range.z)), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
 
-	var base: float = curves["constructive"]["mean"]
-	var by: float = y_of.call(base)
-	var xx := plot.position.x
-	while xx < plot.end.x:   # dashed baseline
-		chart.draw_line(Vector2(xx, by), Vector2(minf(xx + 6.0, plot.end.x), by), ALGO_COLORS["constructive"], 1.5)
-		xx += 11.0
+	for key in ["constructive", "wfc"]:   # no search, so a dashed line at the mean score
+		var by: float = y_of.call(float(curves[key]["mean"]))
+		var xx := plot.position.x
+		while xx < plot.end.x:
+			chart.draw_line(Vector2(xx, by), Vector2(minf(xx + 6.0, plot.end.x), by), ALGO_COLORS[key], 1.5)
+			xx += 11.0
 	var lx := plot.position.x
 	for key in order:
 		chart.draw_rect(Rect2(lx, 22, 10, 10), ALGO_COLORS[key])
-		var label: String = "baseline" if key == "constructive" else NAMES[key].replace("Genetic algorithm", "Genetic").replace("Genetic, no crossover", "No crossover").replace("Hill climbing", "Hill climb")
+		var label: String = "baseline" if key == "constructive" else NAMES[key].replace("Genetic algorithm", "Genetic").replace("Genetic, no crossover", "No crossover").replace("Hill climbing", "Hill climb").replace("Wave Function Collapse", "WFC")
 		chart.draw_string(font, Vector2(lx + 14, 31), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
 		lx += 14.0 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 12.0
 	for key in ["genetic_no_crossover", "genetic", "hill_climbing"]:
@@ -460,7 +469,7 @@ func _draw_chart() -> void:
 		chart.draw_colored_polygon(upper + lower, band)
 		chart.draw_polyline(line, ALGO_COLORS[key], 2.5, true)
 	# marker for the snapshot on screen: the showcase seed's own score at this point
-	if algo >= 0 and order[algo] != "constructive":
+	if algo >= 0 and order[algo] != "constructive" and order[algo] != "wfc":
 		var s: Dictionary = snapshots()[snap]
 		var p := Vector2(plot.position.x + float(s["evals"]) / chart_range.z * plot.size.x, y_of.call(float(s["fitness"])))
 		chart.draw_line(Vector2(p.x, plot.position.y), Vector2(p.x, plot.end.y), Color(1, 1, 1, 0.35), 1.0)
@@ -542,6 +551,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_2: pick(1)
 			KEY_3: pick(2)
 			KEY_4: pick(3)
+			KEY_5: pick(4)
+			KEY_9: pick(-2)
 			KEY_LEFT: step(-1)
 			KEY_RIGHT: step(1)
 			KEY_C: set_orbit(not orbit)
