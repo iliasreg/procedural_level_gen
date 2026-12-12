@@ -353,6 +353,10 @@ func _build_hud() -> void:
 	hint_l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
 
 
+func rows_total() -> int:
+	return int(results["wfc"][-1]["evals"])
+
+
 func commas(value: int) -> String:
 	var s := str(value)
 	var out := ""
@@ -385,6 +389,8 @@ func update_hud() -> void:
 		elif key == "wfc":
 			base_l.text = "fitness of this terrain   (baseline %.3f)" % base
 		sub_l.text = "seed %d  ·  snapshot %d of %d  ·  %s evaluations" % [showcase_seed, snap + 1, snapshots().size(), commas(int(s["evals"]))]
+		if key == "wfc":   # a replay of the collapse, not a search
+			sub_l.text = "seed %d  ·  snapshot %d of %d  ·  %s of %s cells decided" % [showcase_seed, snap + 1, snapshots().size(), commas(int(s["evals"])), commas(rows_total())]
 		if summary.has(key):
 			var sm: Dictionary = summary[key]
 			avg_l.text = "over %d seeds:  %.3f ± %.3f" % [seed_count, float(sm["mean"]), float(sm["std"])]

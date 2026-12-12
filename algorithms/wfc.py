@@ -38,6 +38,7 @@ N = len(TILES)
 ALL = (1 << N) - 1
 SAME_BONUS = 10.0      # weight multiplier for each decided neighbour holding the same tile
 SMOOTH_PASSES = 5     # blur passes on the heights
+FRAME_EVERY = 25      # collapses between two frames of a recorded run
 SHARE = [w / sum(t[2] for t in TILES) for _, _, w in TILES]   # target share of each tile
 # COMPAT[t]: bit mask of the tiles allowed next to tile t (itself and the levels just around it)
 COMPAT = [sum(1 << u for u in (t - 1, t, t + 1) if 0 <= u < N) for t in range(N)]
@@ -52,8 +53,10 @@ def neighbours(size, x, z):
             if 0 <= a < size and 0 <= b < size]
 
 
-def collapse(size, rng):
-    """Runs WFC once. Returns the tile grid, or None on a contradiction."""
+def collapse(size, rng, frames=None):
+    """Runs WFC once. Returns the tile grid, or None on a contradiction. If a list is given as
+    `frames`, a copy of the wave (the tiles still possible per cell) is appended to it every
+    few collapses, to replay the run."""
     wave = [[ALL] * size for _ in range(size)]
     # Buckets by number of possible tiles. An undecided cell always has an entry in the bucket of
     # its current count; older entries go stale and are skipped when taken out.
@@ -92,6 +95,8 @@ def collapse(size, rng):
         wave[z][x] = 1 << pick
         used[pick] += 1
         done += 1
+        if frames is not None and done % FRAME_EVERY == 0:
+            frames.append([row[:] for row in wave])
         # 3. propagate
         stack = [(x, z)]
         while stack:
@@ -114,8 +119,12 @@ def collapse(size, rng):
 
 
 def to_heights(tiles, max_step):
-    size = len(tiles)
-    grid = [[float(TILES[t][1]) for t in row] for row in tiles]
+    return heights_from_base([[float(TILES[t][1]) for t in row] for row in tiles], max_step)
+
+
+def heights_from_base(grid, max_step):
+    """Blur, spike removal and the step rule, on a grid of base heights."""
+    size = len(grid)
     for _ in range(SMOOTH_PASSES):   # same kernel as the constructive blur
         grid = [[(2 * grid[z][x] + grid[z][max(x - 1, 0)] + grid[z][min(x + 1, size - 1)]
                   + grid[max(z - 1, 0)][x] + grid[min(z + 1, size - 1)][x]) / 6
@@ -147,6 +156,28 @@ def generate(size=64, max_step=2, seed=1337):
     while tiles is None:   # restart on contradiction (rare with these rules)
         tiles = collapse(size, rng)
     return to_heights(tiles, max_step)
+
+
+def expected_base(wave):
+    """Base height per cell of a half-collapsed wave: the mean of the tiles still possible."""
+    return [[sum(TILES[t][1] for t in tiles_of(m)) / bin(m).count("1") for m in row] for row in wave]
+
+
+def generate_run(size=64, max_step=2, seed=1337, count=40):
+    """Same terrain as generate(), plus `count` frames of the run for the viewer's play button:
+    (cells decided, height grid). An undecided cell shows the mean height of its remaining tiles,
+    so the map goes from a blurry average to the final terrain."""
+    rng = random.Random(seed)
+    tiles, frames = None, []
+    while tiles is None:
+        frames = []
+        tiles = collapse(size, rng, frames)
+    final = to_heights(tiles, max_step)
+    picked = [frames[i * len(frames) // (count - 1)] for i in range(count - 1)] if len(frames) >= count else frames
+    run = [(sum(bin(m).count("1") == 1 for row in w for m in row),
+            heights_from_base(expected_base(w), max_step)) for w in picked]
+    run.append((size * size, final))
+    return final, run
 
 
 def main():

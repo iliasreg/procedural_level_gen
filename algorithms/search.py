@@ -265,15 +265,18 @@ def summarise(finals_terms):
 
 def add_wfc(data):
     """Scores the Wave Function Collapse generator (wfc.py) like the constructive baseline: one
-    grid per seed, no search. Adds it to a results dict (as made by main) under the key "wfc"."""
+    grid per seed, no search. Its "evals" are cells decided, not fitness evaluations. Adds it to a results dict (as made by main) under the key "wfc"."""
     seeds = data["seeds"]
     grids = {s: np.array(wfc.generate(SIZE, MAX_STEP, s)) for s in seeds}
-    snaps = {s: snapshot(g, 0) for s, g in grids.items()}
+    snaps = {s: snapshot(g, SIZE * SIZE) for s, g in grids.items()}
     data["summary"]["wfc"] = summarise([(snaps[s]["fitness"], snaps[s]["terms"]) for s in seeds])
     base = data["summary"]["constructive"]["final"]
     data["summary"]["wfc"]["beats_baseline"] = int(sum(f > b for f, b in zip(data["summary"]["wfc"]["final"], base)))
     data["curves"]["wfc"] = {"mean": data["summary"]["wfc"]["mean"], "std": data["summary"]["wfc"]["std"]}
-    data["results"]["wfc"] = [snaps[data["showcase_seed"]]]
+    # the showcase seed is replayed: frames of the collapse, ending on the final terrain
+    final, run = wfc.generate_run(SIZE, MAX_STEP, data["showcase_seed"])
+    assert (np.array(final) == grids[data["showcase_seed"]]).all()
+    data["results"]["wfc"] = [snapshot(np.array(g), decided) for decided, g in run]
     sm = data["summary"]["wfc"]
     print(f"{'wfc':<22}{sm['mean']:>8.3f}{sm['std']:>8.3f}{min(sm['final']):>8.3f}{max(sm['final']):>8.3f}"
           f"   {sm['beats_baseline']}/{len(seeds)} beat the constructive baseline   "
