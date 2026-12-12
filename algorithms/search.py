@@ -25,6 +25,7 @@ from multiprocessing import get_context
 import numpy as np
 
 import constructive as c
+import wfc
 
 SIZE = 64
 MAX_STEP = 2                                           # neighbours should differ by at most this
@@ -262,13 +263,43 @@ def summarise(finals_terms):
     return out
 
 
+def add_wfc(data):
+    """Scores the Wave Function Collapse generator (wfc.py) like the constructive baseline: one
+    grid per seed, no search. Its "evals" are cells decided, not fitness evaluations. Adds it to a results dict (as made by main) under the key "wfc"."""
+    seeds = data["seeds"]
+    grids = {s: np.array(wfc.generate(SIZE, MAX_STEP, s)) for s in seeds}
+    snaps = {s: snapshot(g, SIZE * SIZE) for s, g in grids.items()}
+    data["summary"]["wfc"] = summarise([(snaps[s]["fitness"], snaps[s]["terms"]) for s in seeds])
+    base = data["summary"]["constructive"]["final"]
+    data["summary"]["wfc"]["beats_baseline"] = int(sum(f > b for f, b in zip(data["summary"]["wfc"]["final"], base)))
+    data["curves"]["wfc"] = {"mean": data["summary"]["wfc"]["mean"], "std": data["summary"]["wfc"]["std"]}
+    # the showcase seed is replayed: frames of the collapse, ending on the final terrain
+    final, run = wfc.generate_run(SIZE, MAX_STEP, data["showcase_seed"])
+    assert (np.array(final) == grids[data["showcase_seed"]]).all()
+    data["results"]["wfc"] = [snapshot(np.array(g), decided) for decided, g in run]
+    sm = data["summary"]["wfc"]
+    print(f"{'wfc':<22}{sm['mean']:>8.3f}{sm['std']:>8.3f}{min(sm['final']):>8.3f}{max(sm['final']):>8.3f}"
+          f"   {sm['beats_baseline']}/{len(seeds)} beat the constructive baseline   "
+          + "  ".join(f"{k} {v:.2f}" for k, v in sm["terms_mean"].items()))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--evals", type=int, default=200_000, help="fitness evaluations each run may use")
     ap.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 11)))
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "search_results.json"))
+    ap.add_argument("--add-wfc", action="store_true",
+                    help="only add the WFC generator to the existing --out file (no search is run)")
     args = ap.parse_args()
+
+    if args.add_wfc:
+        with open(args.out) as f:
+            data = json.load(f)
+        add_wfc(data)
+        with open(args.out, "w") as f:
+            json.dump(data, f, separators=(",", ":"))
+        return
 
     algos = ("hill_climbing", "genetic", "genetic_no_crossover")
     jobs = [(a, s, args.evals) for s in args.seeds for a in algos]
@@ -309,11 +340,13 @@ def main():
               + "  ".join(f"{k} {v:.2f}" for k, v in s["terms_mean"].items()))
     print(f"showcase seed (median hill climbing): {showcase}")
 
+    data = {"size": SIZE, "evals": args.evals, "seeds": args.seeds, "showcase_seed": showcase,
+            "weights": WEIGHTS, "target": TARGET.tolist(), "summary": summary, "curves": curves,
+            "results": results}
+    add_wfc(data)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w") as f:
-        json.dump({"size": SIZE, "evals": args.evals, "seeds": args.seeds, "showcase_seed": showcase,
-                   "weights": WEIGHTS, "target": TARGET.tolist(), "summary": summary, "curves": curves,
-                   "results": results}, f, separators=(",", ":"))
+        json.dump(data, f, separators=(",", ":"))
 
 
 if __name__ == "__main__":
