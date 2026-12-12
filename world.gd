@@ -544,7 +544,14 @@ func _unhandled_input(e: InputEvent) -> void:
 		yaw -= e.relative.x * 0.003
 		pitch = clampf(pitch - e.relative.y * 0.003, -1.5, 1.5)
 	elif e is InputEventKey and e.pressed and not e.echo:
-		match e.keycode:
+		# Digits by physical position, so the number row works on AZERTY too (where an
+		# unshifted 1 types "&"); the numpad works as well.
+		var key: int = e.keycode
+		if e.physical_keycode >= KEY_0 and e.physical_keycode <= KEY_9:
+			key = e.physical_keycode
+		elif e.physical_keycode >= KEY_KP_0 and e.physical_keycode <= KEY_KP_9:
+			key = e.physical_keycode - KEY_KP_0 + KEY_0
+		match key:
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			KEY_0: pick(-1)
 			KEY_1: pick(0)
