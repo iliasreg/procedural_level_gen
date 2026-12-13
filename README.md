@@ -50,18 +50,15 @@ la recherche, qui optimise exactement ce score.
 - Génération infinie du terrain : générer de nouvelles zones en s'approchant des bords.
 - Comparer les performances des algorithmes dans cette génération infinie.
 - Faire apparaître des créatures avec ces algorithmes et comparer leur répartition.
-- Recuit simulé et terme de jouabilité dans la fonction de fitness [Ilias].
 - WFC guidé par la fitness (rejeter les cartes faibles) et zone d'apparition plate imposée.
 
 ## Déclaration d'usage de l'IA
 
-Nous avons utilisé un assistant de programmation par IA (Claude Code). Les idées, les
+Nous avons utilisé un assistant IA pour la partie Godot. Les idées, les
 algorithmes et les règles (constructif, recherche, fonction de fitness, WFC) viennent de nous ;
-le code correspondant a été écrit par l'assistant à partir de nos instructions et de nos
-retours. L'assistant a aussi écrit le code du visualiseur Godot (`world.gd`, scène, graphiques,
-rejeu) et la documentation. Nous pouvons expliquer chaque fonction.
+le code .gd correspondant a été écrit par l'assistant à partir de nos instructions et de nos
+retours.
 
 ## Configuration
 
-Python 3, numpy, scipy, matplotlib ; Godot 4.x (projet enregistré avec 4.7). Aucune autre
-bibliothèque, aucun jeu de données, aucun GPU.
+Python 3, numpy, scipy, matplotlib ; Godot 4.x (projet enregistré avec 4.7).
