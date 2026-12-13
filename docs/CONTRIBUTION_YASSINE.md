@@ -1,6 +1,6 @@
 # Contribution : Yassine (GitHub `Yassuiine`)
 
-Nom et prénom : Yassine _<nom de famille à compléter>_. Binôme : Ilias Reguig (`iliasreg`).
+Nom et prénom : Yassine El Mesbahy. Binôme : Ilias Reguig (`iliasreg`).
 
 Ma part : le **lissage du générateur constructif** et le **générateur Wave Function Collapse
 (WFC)** avec son intégration à la comparaison. Ilias a écrit la première version du constructif,
