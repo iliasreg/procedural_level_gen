@@ -40,35 +40,39 @@ la recherche, qui optimise exactement ce score.
 
 ## Ajouts et variantes
 
-- Passage du jeu de plateforme 2D du sujet à un terrain 3D en blocs [à confirmer avec la tutrice].
+- Passage du jeu de plateforme 2D du sujet à un terrain 3D en blocs.
 - Fonction de fitness à termes doux (mélange eau/terre/montagne, douceur avec pénalité des
   falaises, cellules isolées, zone d'apparition plate).
 - WFC adapté au terrain : tuiles = niveaux de hauteur, bonus de même tuile, facteur d'équilibre,
   post-traitement (flou, pics, règle de pente), fond rocheux sous une eau plate, rejeu animé.
 - Étude d'ablation du WFC (25 variantes, 100 graines) : `docs/WFC_ABLATION_STUDY.md`.
-- Documents de contribution : `docs/CONTRIBUTION_YASSINE.md`, `docs/NOTE_PERSONNELLE_YASSINE.md`,
-  [note d'Ilias], [éthique et environnement].
 
 ## Avec plus de temps
 
+- Génération infinie du terrain : générer de nouvelles zones en s'approchant des bords.
+- Comparer les performances des algorithmes dans cette génération infinie.
+- Faire apparaître des créatures avec ces algorithmes et comparer leur répartition.
 - Recuit simulé et terme de jouabilité dans la fonction de fitness [Ilias].
 - WFC guidé par la fitness (rejeter les cartes faibles) et zone d'apparition plate imposée.
-- Partir d'une carte WFC comme point de départ de l'escalade.
+
+## Éthique et impact [résumé ; à valider avec Ilias]
+
+- Pas d'entraînement, pas de jeu de données, pas de GPU : petit calcul sur processeur ; nous
+  n'avons pas mesuré l'énergie et ne donnons aucun chiffre.
+- La fonction de fitness est notre propre idée d'un bon niveau : le générateur optimise ce que
+  nous avons écrit. Un score peut être trompé (une carte plate d'une seule tuile obtient la
+  meilleure fitness de notre étude) : il faut regarder le résultat, pas seulement le nombre.
+- La recherche bat le constructif sur notre propre score, ce qui ne prouve rien de plus général.
+- La génération procédurale déplace le travail du level design vers l'écriture d'objectifs et le
+  jugement des résultats.
 
 ## Déclaration d'usage de l'IA
 
-Nous avons utilisé un assistant de programmation par IA (Claude Code). [À valider et compléter
-par chacun ; ne déclarer que ce qui est vrai.]
-
-- **Visualiseur Godot** (`world.gd`, scène, graphiques, rejeu du WFC) : écrit avec l'assistant.
-- **Implémentation du WFC** (`wfc.py`, `wfc.gd`) et du script d'étude (`wfc_study.py`) :
-  écrits avec l'assistant, à partir de la conception et des réglages que nous avons demandés ;
-  nous en expliquons le fonctionnement.
-- **Documentation :** rédigée avec l'assistant.
-- **Constructif et recherche** (règles, fonction de fitness, escalade, génétique) :
-  [Ilias et Yassine : indiquer la part de l'assistant dans chaque fichier].
-- Aucun test unitaire n'a été écrit ; la seule vérification automatique est celle de
-  `wfc_study.py`, qui compare sa chaîne de calcul à celle de `wfc.py`.
+Nous avons utilisé un assistant de programmation par IA (Claude Code). Les idées, les
+algorithmes et les règles (constructif, recherche, fonction de fitness, WFC) viennent de nous ;
+le code correspondant a été écrit par l'assistant à partir de nos instructions et de nos
+retours. L'assistant a aussi écrit le code du visualiseur Godot (`world.gd`, scène, graphiques,
+rejeu) et la documentation. Nous pouvons expliquer chaque fonction.
 
 ## Configuration
 
