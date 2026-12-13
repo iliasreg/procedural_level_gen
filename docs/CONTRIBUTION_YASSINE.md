@@ -1,142 +1,154 @@
-# Contribution: Yassine (GitHub `Yassuiine`)
+# Contribution : Yassine (GitHub `Yassuiine`)
 
-Name and surname: Yassine _<surname to fill in>_. Pair: Ilias Reguig (`iliasreg`).
-Project: procedural 3D block terrain in Godot 4, comparing generators (constructive,
-search-based, Wave Function Collapse).
+Nom et prénom : Yassine _<nom de famille à compléter>_. Binôme : Ilias Reguig (`iliasreg`).
+Projet : terrain 3D en blocs généré de façon procédurale sous Godot 4, comparaison de
+générateurs (constructif, par recherche, Wave Function Collapse).
 
-My part: the **smoothing rules of the constructive generator**, and the whole **Wave Function
-Collapse generator** with its integration in the comparison. Ilias wrote the first constructive
-baseline, the Godot viewer, and the search algorithms (hill climbing, genetic) with the fitness
-function; I use his fitness to score WFC.
+Ma part : les **règles de lissage du générateur constructif**, et tout le **générateur Wave
+Function Collapse** avec son intégration à la comparaison. Ilias a écrit la première version du
+générateur constructif, le visualiseur Godot, et les algorithmes de recherche (escalade de
+colline, génétique) avec la fonction de fitness ; j'utilise sa fitness pour noter le WFC.
 
-**AI assistance (required by the course):** I used Claude Code (an AI coding assistant) while
-building the WFC generator and its viewer integration, and to draft this document. I have to
-be able to explain every line of it at the defence; the algorithm is explained below.
+**Assistance par IA (exigée par le cours) :** j'ai utilisé Claude Code (un assistant de
+programmation par IA) pour construire le générateur WFC et son intégration au visualiseur, et
+pour rédiger ce document. Je dois pouvoir expliquer chaque ligne lors de la soutenance ;
+l'algorithme est expliqué ci-dessous.
 
-## 1. Constructive generator: rules that make the terrain smoother
+## 1. Générateur constructif : règles pour un terrain plus lisse
 
-Ilias's first version filled the grid cell by cell with a random drift of -1, 0 or +1. It gave
-jagged ground, hundreds of single-cell spikes and almost no mountains. I added the rules below
-(commits `47729c6`, `4512cb4`; Python in `algorithms/constructive.py`, same logic in
-`constructive.gd`).
+La première version d'Ilias remplissait la grille cellule par cellule avec une dérive aléatoire
+de -1, 0 ou +1. Elle donnait un sol irrégulier, des centaines de pics d'une seule cellule et
+presque pas de montagnes. J'ai ajouté les règles ci-dessous (commits `47729c6`, `4512cb4` ;
+Python dans `algorithms/constructive.py`, même logique dans `constructive.gd`).
 
-**Ground**
+**Sol**
 
-| Rule | Value | Effect |
+| Règle | Valeur | Effet |
 |---|---|---|
-| Calm drift: the random change is 0 with this chance, else -1/+1 | `FLAT_P` 0.8 | long flat stretches instead of constant wobble |
-| Copy a neighbour: the cell copies its left or top cell with this chance | `COPY_P` 0.6 | flat patches |
-| Small step on low ground: neighbours differ by at most 1 below height 22 | `LAND_STEP` 1, `HIGH` 22 | gentle plains, steeper steps kept for mountains |
-| Plane prediction: continue the slope from the left, top and diagonal cells | - | slopes keep going instead of zig-zagging |
-| Light blur, 2 passes, kernel (2 x self + 4 neighbours) / 6 | `SMOOTH_PASSES` 2 | removes remaining roughness; keeps the step rule |
-| Spike and pit removal: a cell above (below) all 4 neighbours takes the highest (lowest) | 2 passes | no single-cell towers or holes |
+| Dérive calme : le changement aléatoire vaut 0 avec cette probabilité, sinon -1/+1 | `FLAT_P` 0,8 | longues étendues plates au lieu d'un tremblement constant |
+| Copie d'une voisine : la cellule copie sa voisine de gauche ou du dessus avec cette probabilité | `COPY_P` 0,6 | plaques plates |
+| Petit pas en basse altitude : les voisines diffèrent d'au plus 1 sous la hauteur 22 | `LAND_STEP` 1, `HIGH` 22 | plaines douces, pas plus grands réservés aux montagnes |
+| Prédiction par plan : prolonger la pente à partir des cellules gauche, haut et diagonale | - | les pentes continuent au lieu de zigzaguer |
+| Flou léger, 2 passes, noyau (2 x soi + 4 voisines) / 6 | `SMOOTH_PASSES` 2 | retire la rugosité restante ; conserve la règle de pente |
+| Suppression des pics et creux : une cellule au-dessus (en dessous) de ses 4 voisines prend la valeur de la plus haute (basse) | 2 passes | plus de tours ni de trous d'une cellule |
 
-**Mountains**
+**Montagnes**
 
-| Rule | Value | Effect |
+| Règle | Valeur | Effet |
 |---|---|---|
-| Plan a few peaks (2 by default), apart from each other and from the edge | `PEAK_MIN` 34 | mountains have a purpose |
-| Guide height: a cone around each peak falling 1.5 blocks per cell of distance; cells above height 22 are pulled up toward it | `PEAK_SLOPE` 1.5, `GUIDE_K` 0.5 | a real slope up to each summit |
-| Orphan mountains: a mountain region (height >= 28) with no planned peak within 4 cells is lowered to 27 | `PEAK_RADIUS` 4 | no random lumps |
+| Planifier quelques sommets (2 par défaut), éloignés entre eux et du bord | `PEAK_MIN` 34 | les montagnes ont une raison d'être |
+| Hauteur guide : un cône autour de chaque sommet, qui baisse de 1,5 bloc par cellule de distance ; les cellules au-dessus de la hauteur 22 sont tirées vers lui | `PEAK_SLOPE` 1,5, `GUIDE_K` 0,5 | une vraie pente jusqu'à chaque sommet |
+| Montagnes orphelines : une région de montagne (hauteur >= 28) sans sommet planifié à moins de 4 cellules est abaissée à 27 | `PEAK_RADIUS` 4 | plus de bosses au hasard |
 
-Measured on seeds 1 to 100 (64 x 64, `max_step` 2, project fitness from `search.py`):
+Mesuré sur les graines 1 à 100 (64 x 64, `max_step` 2, fitness du projet de `search.py`) :
 
-| Version | fitness | smooth term | avg neighbour step | spikes per map | mountain share |
+| Version | fitness | terme douceur | pente moy. entre voisines | pics par carte | part de montagne |
 |---|---|---|---|---|---|
-| Ilias's first baseline | 0.635 | 0.522 | 0.92 | 395.7 | 2% |
-| + ground and mountain rules (`47729c6`) | 0.691 | 0.636 | 0.57 | 1.0 | 13% |
-| + blur and calmer drift (`4512cb4`, current) | 0.717 | 0.691 | 0.45 | 0.2 | 13% |
+| Première version d'Ilias | 0,635 | 0,522 | 0,92 | 395,7 | 2 % |
+| + règles du sol et des montagnes (`47729c6`) | 0,691 | 0,636 | 0,57 | 1,0 | 13 % |
+| + flou et dérive plus calme (`4512cb4`, actuelle) | 0,717 | 0,691 | 0,45 | 0,2 | 13 % |
 
 ## 2. Wave Function Collapse (`algorithms/wfc.py`, `wfc.gd`)
 
-### The algorithm
+### L'algorithme
 
 ```
-every cell starts with all 8 tiles possible
-repeat until every cell has one tile:
-    OBSERVE    take an undecided cell with the fewest possible tiles
-    COLLAPSE   choose one of its tiles at random, by weight
-    PROPAGATE  remove from its neighbours the tiles the adjacency rule no longer allows;
-               repeat outward while something changes;
-               a cell with no tile left is a contradiction: restart
+chaque cellule commence avec les 8 tuiles possibles
+répéter jusqu'à ce que chaque cellule ait une seule tuile :
+    OBSERVER    prendre une cellule non décidée avec le moins de tuiles possibles
+    EFFONDRER   choisir au hasard une de ses tuiles, selon les poids
+    PROPAGER    retirer chez ses voisines les tuiles que la règle d'adjacence n'autorise plus ;
+                continuer de proche en proche tant que quelque chose change ;
+                une cellule sans aucune tuile est une contradiction : on recommence
 ```
 
-### How it was adapted to terrain
+### Comment il a été adapté au terrain
 
-- **Tiles are height levels, not pictures.** Eight tiles from low to high:
+- **Les tuiles sont des niveaux de hauteur, pas des images.** Huit tuiles, du plus bas au plus haut :
 
-  | tile | deep | water | shore | plain | meadow | hill | mountain | peak |
+  | tuile | deep | water | shore | plain | meadow | hill | mountain | peak |
   |---|---|---|---|---|---|---|---|---|
-  | base height | 4 | 8 | 13 | 15 | 17 | 21 | 28 | 35 |
-  | weight | 1.0 | 2.0 | 2.0 | 4.0 | 3.0 | 2.0 | 1.5 | 0.8 |
+  | hauteur de base | 4 | 8 | 13 | 15 | 17 | 21 | 28 | 35 |
+  | poids | 1,0 | 2,0 | 2,0 | 4,0 | 3,0 | 2,0 | 1,5 | 0,8 |
 
-  The weights set how much of the map each tile should take. The land levels (shore to hill)
-  are only 2 blocks apart so land stays gentle.
-- **Adjacency rule (`COMPAT`):** two neighbours must hold the **same tile or tiles one level
-  apart** (deep next to water, water next to shore ... mountain next to peak). This forces
-  every border to climb through the levels: no mountain can touch the sea.
-- **Entropy rule:** the entropy of a cell is the **number of tiles still possible** (2 to 8).
-  The cell with the fewest is collapsed first, with a random choice among ties. It is kept in
-  buckets by count, so each step is cheap. A cell with one tile left is already decided by
-  propagation.
-- **Weighted choice with two additions to plain WFC:**
-  - *Same-tile bonus:* the weight of a tile is multiplied by `SAME_BONUS` (10) for every
-    decided neighbour that already holds it. This grows large regions instead of noise.
-  - *Balance factor:* the weight is also multiplied by `(share x cells_done + 1) / (times_used + 1)`:
-    a tile already over its target share becomes rarer, one under it more common. This stops
-    one terrain type taking the map and keeps water, land and mountains present.
-- **From tiles to a terrain:**
-  1. base height per tile;
-  2. `SMOOTH_PASSES` (5) blur passes with the constructive kernel (2 x self + 4 neighbours) / 6;
-  3. spike and pit removal (2 passes);
-  4. **step rule**: lower any cell more than `max_step` above its lowest neighbour, repeated
-     until nothing changes (heights only go down, so it always ends). After this no two
-     neighbours differ by more than `max_step`.
-- **Water:** every cell at or below sea level (12) is rock seabed; the viewer draws one flat
-  transparent water surface above it, so the sea keeps its depth but looks flat.
-- **Contradictions:** with this adjacency rule none occurred in 2700 test runs; the restart
-  loop is kept as a safeguard.
+  Les poids fixent la part de la carte que chaque tuile doit prendre. Les niveaux de terre
+  (shore à hill) ne sont écartés que de 2 blocs pour que la terre reste douce.
+- **Règle d'adjacence (`COMPAT`) :** deux voisines doivent porter la **même tuile ou des
+  tuiles à un niveau d'écart** (deep à côté de water, water à côté de shore ... mountain à côté
+  de peak). Cela force chaque frontière à monter par paliers : aucune montagne ne peut toucher
+  la mer.
+- **Règle d'entropie :** l'entropie d'une cellule est le **nombre de tuiles encore possibles**
+  (2 à 8). La cellule qui en a le moins est effondrée en premier, avec un choix aléatoire en
+  cas d'égalité. Elles sont rangées en seaux par nombre de tuiles, donc chaque étape est peu
+  coûteuse. Une cellule qui n'a plus qu'une tuile est déjà décidée par la propagation.
+- **Choix pondéré, avec deux ajouts au WFC simple :**
+  - *Bonus de même tuile :* le poids d'une tuile est multiplié par `SAME_BONUS` (10) pour
+    chaque voisine décidée qui la porte déjà. Cela fait grandir de grandes régions au lieu de
+    bruit.
+  - *Facteur d'équilibre :* le poids est aussi multiplié par
+    `(part x cellules_faites + 1) / (fois_utilisée + 1)` : une tuile déjà au-dessus de sa part
+    cible devient plus rare, une tuile en dessous devient plus courante. Cela empêche un type
+    de terrain de prendre toute la carte et garde de l'eau, de la terre et des montagnes.
+- **Des tuiles au terrain :**
+  1. hauteur de base par tuile ;
+  2. `SMOOTH_PASSES` (5) passes de flou avec le noyau du constructif (2 x soi + 4 voisines) / 6 ;
+  3. suppression des pics et creux (2 passes) ;
+  4. **règle de pente** : abaisser toute cellule située à plus de `max_step` au-dessus de sa
+     voisine la plus basse, jusqu'à ce que plus rien ne change (les hauteurs ne font que
+     baisser, donc cela se termine toujours). Ensuite deux voisines ne diffèrent jamais de
+     plus de `max_step`.
+- **Eau :** toute cellule au niveau de la mer (12) ou en dessous est un fond rocheux ; le
+  visualiseur dessine une seule surface d'eau plate et transparente au-dessus, de sorte que la
+  mer garde sa profondeur mais paraît plate.
+- **Contradictions :** avec cette règle d'adjacence, aucune n'est survenue sur 2700 exécutions
+  de test ; la boucle de redémarrage est conservée par sécurité.
 
-### What each parameter controls
+### Ce que contrôle chaque paramètre
 
-Values below are means over 100 seeds from the ablation study (see
-`WFC_ABLATION_STUDY.md`). Reference = the values in the code. "fitness" is Ilias's score
-(0 to 1).
+Les valeurs ci-dessous sont des moyennes sur 100 graines issues de l'étude d'ablation (voir
+`WFC_ABLATION_STUDY.md`). Référence = les valeurs du code. La « fitness » est le score d'Ilias
+(0 à 1).
 
-| Parameter | Reference | What it does | Lower / off | Higher |
+| Paramètre | Référence | Ce qu'il fait | Plus bas / désactivé | Plus haut |
 |---|---|---|---|---|
-| `SAME_BONUS` | 10 | how strongly a tile copies its neighbours | 1 (off): fitness 0.677, regions of 3 cells (noise), 2% mountain; 3: 0.694, 9 cells | 30: 0.647, regions of 35 cells but 27% mountain; 100: 0.584, 46% water, 17% land |
-| tile weights | table above | share of each terrain type | all equal: fitness 0.538, 48% water, 8% land, 44% mountain | expected (not measured one by one): more weight on `plain` / `meadow` gives more land, on `water` more sea, on `mountain`/`peak` more mountains |
-| balance factor | on | keeps tile shares near the weights | off: fitness 0.643, only 5.5 of 8 tiles used, large swings between maps | - |
-| `SMOOTH_PASSES` | 5 | softness of borders | 0: avg step 0.85, 25 spikes per map; 2: 0.74 | 10: avg step 0.51, fitness 0.742, relief kept (5.9) |
-| `max_step` | 2 | steepest neighbour step allowed | 1: smoothest (fitness 0.729) but only 2% mountain | 3: 0.691, jumps of 3 appear (2% of borders) |
-| adjacency range | 1 level | steepness of the raw terrain | 0: one tile for the whole map | 2 levels: avg raw step 2.1 and 11 spikes; no rule: 4.4 |
-| spike removal | on | cosmetic: single towers and holes | off: 9.8 spikes per map instead of 2.5, same fitness | - |
-| `max_step`-rule | on | the slope guarantee | off: jumps of 4 and more, 2% cliffs | - |
+| `SAME_BONUS` | 10 | à quel point une tuile copie ses voisines | 1 (désactivé) : fitness 0,677, régions de 3 cellules (bruit), 2 % de montagne ; 3 : 0,694, 9 cellules | 30 : 0,647, régions de 35 cellules mais 27 % de montagne ; 100 : 0,584, 46 % d'eau, 17 % de terre |
+| poids des tuiles | tableau ci-dessus | part de chaque type de terrain | tous égaux : fitness 0,538, 48 % d'eau, 8 % de terre, 44 % de montagne | attendu (non mesuré un par un) : plus de poids sur `plain` / `meadow` donne plus de terre, sur `water` plus de mer, sur `mountain` / `peak` plus de montagnes |
+| facteur d'équilibre | actif | garde les parts des tuiles proches des poids | désactivé : fitness 0,643, seulement 5,5 tuiles sur 8 utilisées, grandes variations d'une carte à l'autre | - |
+| `SMOOTH_PASSES` | 5 | douceur des frontières | 0 : pente moy. 0,85, 25 pics par carte ; 2 : 0,74 | 10 : pente moy. 0,51, fitness 0,742, relief conservé (5,9) |
+| `max_step` | 2 | pente maximale autorisée entre voisines | 1 : le plus doux (fitness 0,729) mais seulement 2 % de montagne | 3 : 0,691, des sauts de 3 apparaissent (2 % des bords) |
+| portée de l'adjacence | 1 niveau | raideur du terrain brut | 0 : une seule tuile pour toute la carte | 2 niveaux : pente brute moy. 2,1 et 11 pics ; aucune règle : 4,4 |
+| suppression des pics | active | cosmétique : tours et trous isolés | désactivée : 9,8 pics par carte au lieu de 2,5, même fitness | - |
+| règle de `max_step` | active | la garantie de pente | désactivée : sauts de 4 et plus, 2 % de falaises | - |
 
-How to tune to taste: for a **wilder** map raise the weights of `hill`, `mountain`, `peak`,
-lower `SMOOTH_PASSES`, use `max_step` 3. For a **calmer** map raise `plain`/`meadow`, use
-`max_step` 1 and 8 to 10 blur passes. For **bigger biomes** raise `SAME_BONUS` to 10 to 20; at 30 and above
-the mix breaks.
+Pour régler à son goût : pour une carte plus **sauvage**, augmenter les poids de `hill`,
+`mountain`, `peak`, baisser `SMOOTH_PASSES`, utiliser `max_step` 3. Pour une carte plus
+**calme**, augmenter `plain` / `meadow`, utiliser `max_step` 1 et 8 à 10 passes de flou. Pour
+des **biomes plus grands**, monter `SAME_BONUS` à 10 à 20 ; à partir de 30 le mélange se
+dégrade.
 
-### Integration in the project
+### Intégration au projet
 
-- **Scoring:** WFC is scored with Ilias's fitness over the same 10 seeds
-  (`search.py --add-wfc`): mean 0.739, against 0.730 for the constructive baseline, 0.886 for
-  hill climbing, 0.870 for the genetic algorithm. It beats the constructive baseline on 5 of 10
-  seeds, and is weakest on smoothness (0.63) and the flat spawn area (0.56).
-- **Viewer:** WFC is selectable with key `5` (Godot port with `9`), with its stats panel and a
-  dashed baseline on the chart; the **play button replays the collapse**: 40 frames where each
-  undecided cell shows the mean height of its remaining tiles, from a blurry average to the
-  final terrain. Number keys use physical key codes so they work on AZERTY keyboards.
-- **Godot port:** `wfc.gd` is a GDScript version of the same generator (without the replay).
+- **Notation :** le WFC est noté avec la fitness d'Ilias sur les mêmes 10 graines
+  (`search.py --add-wfc`) : moyenne 0,739, contre 0,730 pour le constructif, 0,886 pour
+  l'escalade de colline, 0,870 pour l'algorithme génétique. Il bat le constructif sur 5
+  graines sur 10, et il est le plus faible en douceur (0,63) et sur la zone d'apparition plate
+  (0,56).
+- **Visualiseur :** le WFC se choisit avec la touche `5` (port Godot avec `9`), avec son
+  panneau de statistiques et une ligne de référence en pointillés sur le graphique ; le
+  **bouton lecture rejoue l'effondrement** : 40 images où chaque cellule non décidée affiche la
+  hauteur moyenne de ses tuiles restantes, d'une moyenne floue jusqu'au terrain final. Les
+  touches numériques utilisent les codes de touches physiques et fonctionnent donc sur les
+  claviers AZERTY.
+- **Port Godot :** `wfc.gd` est une version GDScript du même générateur (sans le rejeu).
 
-## 3. What I would do with more time
+## 3. Ce que je ferais avec plus de temps
 
-- Let WFC take the fitness into account (for example reject the maps below a threshold, or
-  re-weight tiles from the score): the generator now ignores the fitness terms where it is
-  weakest (spawn area, smoothness).
-- Add a spawn constraint: force the centre 8 x 8 block to plain tiles before the run.
-- Hybrid: use a WFC map as the starting point of the hill-climbing search.
-- Test the Godot viewer changes (replay, keys) more: the AI assistant could not run Godot in its
-  environment, so they were only checked by running the project by hand.
+- Faire tenir compte de la fitness au WFC (par exemple rejeter les cartes sous un seuil, ou
+  repondérer les tuiles à partir du score) : le générateur ignore pour l'instant les termes de
+  fitness où il est le plus faible (zone d'apparition, douceur).
+- Ajouter une contrainte d'apparition : forcer le bloc central 8 x 8 en tuiles plain avant
+  l'exécution.
+- Hybride : utiliser une carte WFC comme point de départ de la recherche par escalade de colline.
+- Tester davantage les changements du visualiseur Godot (rejeu, touches) : l'assistant IA n'a
+  pas pu exécuter Godot dans son environnement, ils n'ont donc été vérifiés qu'en lançant le
+  projet à la main.

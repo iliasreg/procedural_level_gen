@@ -1,225 +1,247 @@
-# Ablation study of our Wave Function Collapse terrain generator
+# Étude d'ablation de notre générateur de terrain Wave Function Collapse
 
-Separate from the contribution document. Every number below comes from a real run of
-[`algorithms/wfc_study.py`](../algorithms/wfc_study.py); the raw results are in
-[`data/wfc_study.json`](../data/wfc_study.json).
+Document séparé du document de contribution. Chaque chiffre ci-dessous provient d'une vraie
+exécution de [`algorithms/wfc_study.py`](../algorithms/wfc_study.py) ; les résultats bruts sont
+dans [`data/wfc_study.json`](../data/wfc_study.json).
 
 ```bash
 cd algorithms
-python wfc_study.py --seeds 100 --figures     # about 100 s on 8 cores
+python wfc_study.py --seeds 100 --figures     # environ 100 s sur 8 cœurs
 ```
 
-## 1. Goal
+## 1. Objectif
 
-Understand **why** our WFC generator produces the terrain it does. The method is the
-experimental one: the way to learn what a part does is to remove it, replace it or change it
-and look at what moves. The study answers, with measurements:
+Comprendre **pourquoi** notre générateur WFC produit le terrain qu'il produit. La méthode est
+expérimentale : pour savoir ce que fait une partie d'un algorithme, on la retire, on la remplace
+ou on la modifie, puis on regarde ce qui change. L'étude répond, mesures à l'appui, aux questions
+suivantes :
 
-1. What does the **entropy function** (the choice of the next cell to collapse) contribute?
-2. What does the **adjacency rule** contribute, and how strict should it be?
-3. What do our own **additions** to plain WFC contribute (tile weights, same-tile bonus,
-   balance factor)?
-4. What does each step of the **post-processing** (blur, spike removal, step rule) contribute?
-5. What does each **parameter** do over a range of values?
+1. Qu'apporte la **fonction d'entropie** (le choix de la prochaine cellule à effondrer) ?
+2. Qu'apporte la **règle d'adjacence**, et quelle doit être sa sévérité ?
+3. Qu'apportent nos propres **ajouts** au WFC simple (poids des tuiles, bonus de même tuile,
+   facteur d'équilibre) ?
+4. Qu'apporte chaque étape du **post-traitement** (flou, suppression des pics, règle de pente) ?
+5. Que fait chaque **paramètre** sur une plage de valeurs ?
 
-## 2. Wave Function Collapse in brief
+## 2. Le Wave Function Collapse en bref
 
-WFC fills a grid with tiles so that every pair of neighbours is allowed by an adjacency rule.
+Le WFC remplit une grille de tuiles de sorte que chaque paire de voisines soit autorisée par une
+règle d'adjacence.
 
 ```
-every cell starts with ALL tiles possible
-repeat until every cell has one tile:
-    1. OBSERVE   pick the undecided cell with the lowest entropy (the fewest / most predictable options)
-    2. COLLAPSE  choose one of its remaining tiles at random (by weight)
-    3. PROPAGATE remove from the neighbours every tile the adjacency rule now forbids,
-                 and keep going outward while something changes
-                 if a cell has no tile left: contradiction, start again
+chaque cellule commence avec TOUTES les tuiles possibles
+répéter jusqu'à ce que chaque cellule ait une seule tuile :
+    1. OBSERVER   choisir la cellule non décidée d'entropie la plus basse (le moins d'options / les plus prévisibles)
+    2. EFFONDRER  choisir au hasard (selon les poids) une de ses tuiles restantes
+    3. PROPAGER   retirer chez les voisines toutes les tuiles que la règle d'adjacence interdit désormais,
+                  et continuer de proche en proche tant que quelque chose change
+                  si une cellule n'a plus aucune tuile : contradiction, on recommence
 ```
 
-Three ideas carry the algorithm: the **entropy** decides the order, the **adjacency rule**
-decides what may touch, and **propagation** makes each choice constrain the next ones.
+Trois idées portent l'algorithme : l'**entropie** décide de l'ordre, la **règle d'adjacence**
+décide ce qui peut se toucher, et la **propagation** fait que chaque choix contraint les suivants.
 
-## 3. Our modified WFC
+## 3. Notre WFC modifié
 
-The tiles are eight terrain levels (`deep, water, shore, plain, meadow, hill, mountain, peak`)
-with base heights 4, 8, 13, 15, 17, 21, 28, 35 and weights 1, 2, 2, 4, 3, 2, 1.5, 0.8 (the
-weights set the wanted share of each tile). The grid is 64 x 64. What differs from the classic
-algorithm:
+Les tuiles sont huit niveaux de terrain (`deep, water, shore, plain, meadow, hill, mountain,
+peak`) avec des hauteurs de base de 4, 8, 13, 15, 17, 21, 28, 35 et des poids de 1, 2, 2, 4, 3,
+2, 1,5, 0,8 (les poids fixent la part voulue de chaque tuile). La grille fait 64 x 64. Ce qui
+diffère de l'algorithme classique :
 
-| Part | Classic WFC | Ours (`wfc.py`) |
+| Partie | WFC classique | Le nôtre (`wfc.py`) |
 |---|---|---|
-| Entropy | Shannon entropy of the tile weights | **number of tiles still possible** (random choice among the minima, kept in buckets) |
-| Adjacency | table learnt from an example or written per tile pair | **same tile or one level apart** (`r = 1`) |
-| Collapse choice | weighted random | weighted random, times **`SAME_BONUS` (10) per decided neighbour with the same tile**, times a **balance factor** that pulls each tile toward its target share |
-| Output | the tile grid | tile base heights, then **5 blur passes**, **spike/pit removal**, and a **step rule** (no cell more than `max_step` above its lowest neighbour) |
+| Entropie | entropie de Shannon des poids des tuiles | **nombre de tuiles encore possibles** (choix aléatoire parmi les minimums, rangé en seaux) |
+| Adjacence | table apprise à partir d'un exemple ou écrite pour chaque paire de tuiles | **même tuile ou un niveau d'écart** (`r = 1`) |
+| Choix de la tuile | aléatoire pondéré | aléatoire pondéré, multiplié par **`SAME_BONUS` (10) par voisine décidée ayant la même tuile**, et par un **facteur d'équilibre** qui ramène chaque tuile vers sa part cible |
+| Sortie | la grille de tuiles | hauteurs de base des tuiles, puis **5 passes de flou**, **suppression des pics/creux**, et une **règle de pente** (aucune cellule à plus de `max_step` au-dessus de sa voisine la plus basse) |
 
-## 4. Approach
+## 4. Approche
 
-- **One factor at a time.** Every experiment changes one thing from the reference
-  configuration (the real `wfc.py`) and leaves the rest alone. Interactions between factors are
-  not tested (see limits).
-- **Same seeds.** Each configuration is run on seeds 1 to 100, 64 x 64 maps. The random
-  generator is seeded with the same value for every configuration, so they are compared on the same seeds.
-- **Replace, do not remove, the core.** Entropy and propagation cannot be removed, so entropy
-  is *replaced* (Shannon, random, scanline, inverted) and the adjacency rule is *relaxed or
-  tightened*, down to "no rule at all" (the propagation step then does nothing).
-- **Reference check.** The study runs a switchable copy of the generator. It checks that its
-  height pipeline gives exactly the same terrain as `wfc.py` on the same tile grids, and over
-  100 seeds the reference scores 0.719 against 0.717 for `wfc.generate()` itself (same
-  algorithm, different random stream).
-- **Measures.** Mean over 100 seeds (the standard deviation is in the JSON and the figure):
-  - `fitness`: the project's score from `search.py`, 0 to 1 (mix 0.3, smooth 0.4, no isolated
-    cells 0.15, flat spawn 0.15), and its four terms;
-  - `avg step`: mean height difference between neighbours; `max jump`: largest difference;
-  - `spikes`: cells higher or lower than all four neighbours;
-  - `patch`: mean size of the connected regions of one tile (large = coherent landscape);
-  - `tile-mix error`: distance between the tiles used and the wanted shares (0 = as wanted);
-  - `water / land / mountain` shares, `relief` (standard deviation of the heights),
-    contradictions (restarts), run time.
-  - "raw" fitness is the score of the tile base heights before any post-processing.
+- **Un facteur à la fois.** Chaque expérience modifie une seule chose par rapport à la
+  configuration de référence (le vrai `wfc.py`) et laisse le reste intact. Les interactions entre
+  facteurs ne sont pas testées (voir les limites).
+- **Mêmes graines.** Chaque configuration est lancée sur les graines 1 à 100, cartes de
+  64 x 64. Le générateur aléatoire reçoit la même valeur de graine pour chaque configuration :
+  elles sont donc comparées sur les mêmes graines.
+- **Remplacer, pas retirer, le cœur.** L'entropie et la propagation ne peuvent pas être
+  retirées : l'entropie est donc *remplacée* (Shannon, aléatoire, balayage ligne par ligne,
+  inversée) et la règle d'adjacence est *relâchée ou resserrée*, jusqu'à « aucune règle » (la
+  propagation ne fait alors plus rien).
+- **Vérification de la référence.** L'étude utilise une copie modifiable du générateur. Elle
+  vérifie que sa chaîne de calcul des hauteurs donne exactement le même terrain que `wfc.py` sur
+  les mêmes grilles de tuiles, et sur 100 graines la référence obtient 0,719 contre 0,717 pour
+  `wfc.generate()` lui-même (même algorithme, flux aléatoire différent).
+- **Mesures.** Moyenne sur 100 graines (l'écart-type est dans le JSON et sur la figure) :
+  - `fitness` : le score du projet (`search.py`), de 0 à 1 (mélange 0,3, douceur 0,4,
+    absence de cellules isolées 0,15, zone d'apparition plate 0,15), et ses quatre termes ;
+  - `avg step` : écart moyen de hauteur entre voisines ; `max jump` : plus grand écart ;
+  - `spikes` : cellules plus hautes ou plus basses que leurs quatre voisines ;
+  - `patch` : taille moyenne des régions connexes d'une même tuile (grand = paysage cohérent) ;
+  - `tile-mix error` : distance entre les tuiles utilisées et les parts voulues (0 = comme voulu) ;
+  - parts `water / land / mountain`, `relief` (écart-type des hauteurs), contradictions
+    (redémarrages), temps d'exécution.
+  - la fitness « brute » (raw) est le score des hauteurs de base des tuiles avant tout
+    post-traitement.
 
-## 5. Results
+## 5. Résultats
 
-Reference: fitness **0.719** (std 0.041), average step 0.61, patch 19.5 cells, tile-mix error
-0.12, shares water 21% / land 72% / mountain 7%. The target mix is 30 / 55 / 15.
-**No run, in any configuration, ever hit a contradiction** (0 restarts in 2700 runs).
+Référence : fitness **0,719** (écart-type 0,041), pente moyenne 0,61, régions de 19,5 cellules,
+erreur de mélange des tuiles 0,12, parts eau 21 % / terre 72 % / montagne 7 %. Le mélange cible
+est 30 / 55 / 15. **Aucune exécution, dans aucune configuration, n'a rencontré de contradiction**
+(0 redémarrage sur 2700 exécutions).
 
-### 5.1 Entropy function ([figure](img/study_entropy.png))
+### 5.1 Fonction d'entropie ([figure](img/study_entropy.png))
 
-| Entropy | fitness | avg step | patch | tile-mix error | water/land/mountain |
+| Entropie | fitness | pente moy. | région | erreur mélange | eau/terre/montagne |
 |---|---|---|---|---|---|
-| **fewest options (ours)** | **0.719** | 0.61 | 19.5 | 0.12 | 21 / 72 / 7 % |
-| Shannon (weighted) | 0.666 | 0.74 | 19.5 | 0.37 | 9 / 64 / 27 % |
-| random cell | 0.653 | 0.78 | 4.4 | 0.19 | 12 / 88 / 0 % |
-| most options first | 0.646 | 0.77 | 3.1 | 0.21 | 9 / 91 / 0 % |
-| scanline (row by row) | 0.748 | 0.46 | 36.3 | 0.19 | 16 / 80 / 4 % |
+| **moins d'options (la nôtre)** | **0,719** | 0,61 | 19,5 | 0,12 | 21 / 72 / 7 % |
+| Shannon (pondérée) | 0,666 | 0,74 | 19,5 | 0,37 | 9 / 64 / 27 % |
+| cellule au hasard | 0,653 | 0,78 | 4,4 | 0,19 | 12 / 88 / 0 % |
+| plus d'options d'abord | 0,646 | 0,77 | 3,1 | 0,21 | 9 / 91 / 0 % |
+| balayage (ligne par ligne) | 0,748 | 0,46 | 36,3 | 0,19 | 16 / 80 / 4 % |
 
-- **The order is what makes patches.** Collapsing the most constrained cell first, whether by
-  count or by Shannon entropy, gives regions of about 19 to 20 cells. Random order or the
-  inverted order gives 3 to 4 cells, i.e. noise, and almost no mountains (0%): the same rule and
-  weights, but cells are decided before their neighbours have shaped their options.
-- **Shannon is as coherent but unbalanced.** Same patch size as the count, but the mix is
-  much worse (27% mountain, 9% water) and the scores vary more (std 0.064 against 0.041).
-  A possible reason is that weighted Shannon entropy favours cells whose options are dominated
-  by one heavy tile, which this study did not test. Our count-based choice is a good fit
-  for our eight ordered tiles.
-- **Scanline scores higher (0.748) but the map is wrong in a way the score cannot see.** The
-  figure shows diagonal streaks: a fixed direction leaves a visible imprint. The fitness has no
-  term for direction, so it prefers it. This is a limit of the metric, not a merit of scanline.
+- **L'ordre est ce qui fait les régions.** Effondrer d'abord la cellule la plus contrainte, que
+  ce soit par le nombre d'options ou par l'entropie de Shannon, donne des régions d'environ 19 à
+  20 cellules. L'ordre aléatoire ou l'ordre inversé donne 3 à 4 cellules, c'est-à-dire du bruit,
+  et presque aucune montagne (0 %) : mêmes règles et mêmes poids, mais les cellules sont décidées
+  avant que leurs voisines aient façonné leurs options.
+- **Shannon est aussi cohérente mais déséquilibrée.** Même taille de région que le comptage,
+  mais le mélange est bien moins bon (27 % de montagne, 9 % d'eau) et les scores varient plus
+  (écart-type 0,064 contre 0,041). Une raison possible est que l'entropie de Shannon pondérée
+  favorise les cellules dont les options sont dominées par une tuile lourde ; cela n'a pas été
+  testé dans cette étude. Notre choix par comptage convient bien à nos huit tuiles ordonnées.
+- **Le balayage obtient un score plus élevé (0,748) mais la carte est fausse d'une manière que
+  le score ne voit pas.** La figure montre des traînées diagonales : une direction fixe laisse
+  une empreinte visible. La fitness n'a aucun terme pour la direction, elle la préfère donc.
+  C'est une limite de la métrique, pas un mérite du balayage.
 
-### 5.2 Adjacency rule ([figure](img/study_adjacency.png))
+### 5.2 Règle d'adjacence ([figure](img/study_adjacency.png))
 
-| Rule | fitness | raw avg step | tiles used | patch | spikes | water/land/mountain |
+| Règle | fitness | pente moy. brute | tuiles utilisées | région | pics | eau/terre/montagne |
 |---|---|---|---|---|---|---|
-| same tile only (r = 0) | 0.810 | 0.00 | 1.0 | 4096 | 0 | one tile per map |
-| **+-1 level (ours)** | **0.719** | **1.14** | 8.0 | 19.5 | 2.5 | 21 / 72 / 7 % |
-| +-2 levels | 0.675 | 2.12 | 8.0 | 11.4 | 11.0 | 28 / 69 / 3 % |
-| +-3 levels | 0.663 | 2.79 | 8.0 | 8.1 | 17.0 | 24 / 75 / 1 % |
-| no rule (r = 7) | 0.638 | 4.43 | 8.0 | 4.5 | 19.1 | 5 / 95 / 0 % |
+| même tuile seulement (r = 0) | 0,810 | 0,00 | 1,0 | 4096 | 0 | une seule tuile par carte |
+| **± 1 niveau (la nôtre)** | **0,719** | **1,14** | 8,0 | 19,5 | 2,5 | 21 / 72 / 7 % |
+| ± 2 niveaux | 0,675 | 2,12 | 8,0 | 11,4 | 11,0 | 28 / 69 / 3 % |
+| ± 3 niveaux | 0,663 | 2,79 | 8,0 | 8,1 | 17,0 | 24 / 75 / 1 % |
+| aucune règle (r = 7) | 0,638 | 4,43 | 8,0 | 4,5 | 19,1 | 5 / 95 / 0 % |
 
-- **The rule sets how steep the raw terrain can be.** The raw (before post-processing)
-  average step grows 1.14, 2.12, 2.79, 4.43 as the rule loosens, and the finished map's
-  quality falls with it, 0.719 to 0.638, because post-processing has more to repair.
-- **With no rule WFC is just a weighted random fill**: patch size 4.5, no mountains.
-- **`r = 0` is the highest score and the worst terrain.** The first collapsed tile spreads
-  through propagation to the whole map: one tile per map (1.0 tile used in all 100 runs), a
-  perfectly flat world. It scores 0.81 because the fitness rewards flatness (smooth 1.00,
-  spawn 0.84) and only its mix term (0.45) objects. This is a real flaw of our fitness
-  function, found by this study: it can be gamed by a flat map.
-- `r = 1` is the loosest rule that keeps the raw step near 1 while still using all eight tiles.
+- **La règle fixe la raideur du terrain brut.** La pente moyenne brute (avant post-traitement)
+  croît 1,14 ; 2,12 ; 2,79 ; 4,43 à mesure que la règle se relâche, et la qualité de la carte
+  finale baisse avec elle, de 0,719 à 0,638, car le post-traitement a plus à réparer.
+- **Sans règle, le WFC n'est qu'un remplissage aléatoire pondéré** : régions de 4,5 cellules,
+  pas de montagnes.
+- **`r = 0` donne le meilleur score et le pire terrain.** La première tuile effondrée se
+  propage à toute la carte : une seule tuile par carte (1,0 tuile utilisée sur les 100
+  exécutions), un monde parfaitement plat. Il obtient 0,81 parce que la fitness récompense la
+  platitude (douceur 1,00, zone d'apparition 0,84) et que seul son terme de mélange (0,45)
+  s'y oppose. C'est un vrai défaut de notre fonction de fitness, révélé par cette étude : une
+  carte plate peut la tromper.
+- `r = 1` est la règle la plus lâche qui garde la pente brute proche de 1 tout en utilisant les
+  huit tuiles.
 
-### 5.3 Our additions to the tile choice ([figure](img/study_choice.png))
+### 5.3 Nos ajouts au choix de la tuile ([figure](img/study_choice.png))
 
-| Variant | fitness | patch | tile-mix error | tiles used | water/land/mountain |
+| Variante | fitness | région | erreur mélange | tuiles utilisées | eau/terre/montagne |
 |---|---|---|---|---|---|
-| **reference** (weights, bonus 10, balance) | **0.719** | 19.5 | 0.12 | 8.0 | 21 / 72 / 7 % |
-| uniform weights | 0.538 | 29.1 | 0.75 | 6.3 | 48 / 8 / 44 % |
-| no balance factor | 0.643 | 27.9 | 0.59 | 5.5 | 38 / 39 / 23 % |
-| no weights, bonus or balance | 0.584 | 4.2 | 0.55 | 7.1 | 45 / 29 / 26 % |
+| **référence** (poids, bonus 10, équilibre) | **0,719** | 19,5 | 0,12 | 8,0 | 21 / 72 / 7 % |
+| poids uniformes | 0,538 | 29,1 | 0,75 | 6,3 | 48 / 8 / 44 % |
+| sans facteur d'équilibre | 0,643 | 27,9 | 0,59 | 5,5 | 38 / 39 / 23 % |
+| sans poids, bonus ni équilibre | 0,584 | 4,2 | 0,55 | 7,1 | 45 / 29 / 26 % |
 
-Same-tile bonus (`SAME_BONUS`), everything else as in the reference:
+Bonus de même tuile (`SAME_BONUS`), le reste comme dans la référence :
 
-| bonus | 1 (off) | 3 | 5 | **10** | 20 | 30 | 100 |
+| bonus | 1 (désactivé) | 3 | 5 | **10** | 20 | 30 | 100 |
 |---|---|---|---|---|---|---|---|
-| fitness | 0.677 | 0.694 | 0.707 | **0.719** | 0.696 | 0.647 | 0.584 |
-| patch size | 3.1 | 8.6 | 12.4 | 19.5 | 28.6 | 35.3 | 43.9 |
-| tile-mix error | 0.13 | 0.11 | 0.11 | 0.12 | 0.22 | 0.36 | 0.68 |
-| mountain share | 2% | 3% | 4% | 7% | 19% | 27% | 38% |
+| fitness | 0,677 | 0,694 | 0,707 | **0,719** | 0,696 | 0,647 | 0,584 |
+| taille des régions | 3,1 | 8,6 | 12,4 | 19,5 | 28,6 | 35,3 | 43,9 |
+| erreur de mélange | 0,13 | 0,11 | 0,11 | 0,12 | 0,22 | 0,36 | 0,68 |
+| part de montagne | 2 % | 3 % | 4 % | 7 % | 19 % | 27 % | 38 % |
 
-- **The weights are the most important single choice.** Setting them equal is the worst
-  change in the whole study (0.719 to 0.538): the map becomes 48% water and 44% mountain, with
-  8% land. The weights are what encode the wanted mix.
-- **The balance factor stops one tile taking over.** Without it the mix error jumps from 0.12 to
-  0.59 and only 5.5 of 8 tiles appear on average. The score varies most (std 0.097).
-- **The same-tile bonus trades noise against lumps.** Patch size rises steadily with the
-  bonus (3 to 44 cells). The mix stays right up to 10, then breaks: at 30 the map has 27%
-  mountain and 29% water, at 100 it is 46% water and 17% land. The fitness peaks at 10 among
-  the values tried (3, 5, 10, 20, 30, 100), so 10 is a good value, though the optimum between 5
-  and 20 was not resolved more finely.
-- Weights, bonus and balance work together: removing all three (0.584) is nearly as bad as the
-  worst single removal, and the patch size falls back to noise (4.2).
+- **Les poids sont le choix isolé le plus important.** Les rendre égaux est le pire changement
+  de toute l'étude (0,719 à 0,538) : la carte devient 48 % d'eau et 44 % de montagne, avec 8 %
+  de terre. Les poids sont ce qui encode le mélange voulu.
+- **Le facteur d'équilibre empêche une tuile de tout envahir.** Sans lui l'erreur de mélange
+  passe de 0,12 à 0,59 et seulement 5,5 tuiles sur 8 apparaissent en moyenne. Le score varie
+  le plus (écart-type 0,097).
+- **Le bonus de même tuile arbitre entre bruit et blocs.** La taille des régions croît
+  régulièrement avec le bonus (3 à 44 cellules). Le mélange reste correct jusqu'à 10, puis se
+  dégrade : à 30 la carte a 27 % de montagne et 29 % d'eau, à 100 elle est à 46 % d'eau et 17 %
+  de terre. La fitness est maximale à 10 parmi les valeurs essayées (3, 5, 10, 20, 30, 100) ;
+  10 est donc une bonne valeur, mais l'optimum entre 5 et 20 n'a pas été résolu plus finement.
+- Poids, bonus et équilibre fonctionnent ensemble : retirer les trois (0,584) est presque aussi
+  mauvais que la pire suppression isolée, et la taille des régions retombe au niveau du bruit (4,2).
 
-### 5.4 Post-processing ([figure](img/study_post.png))
+### 5.4 Post-traitement ([figure](img/study_post.png))
 
-| Variant | fitness | smooth term | avg step | max jump | cliffs | spikes | relief |
+| Variante | fitness | terme douceur | pente moy. | saut max | falaises | pics | relief |
 |---|---|---|---|---|---|---|---|
-| **reference** (5 passes, spikes, step rule, max_step 2) | **0.719** | 0.62 | 0.61 | 2.0 | 0% | 2.5 | 5.90 |
-| none at all | 0.566 | 0.27 | 1.14 | 7.0 | 16.6% | 24.7 | 6.58 |
-| 0 blur passes | 0.681 | 0.54 | 0.85 | 2.0 | 0% | 25.1 | 5.64 |
-| 1 / 2 passes | 0.686 / 0.696 | 0.56 / 0.57 | 0.80 / 0.74 | 2.0 | 0% | 18.1 / 11.4 | 5.70 / 5.84 |
-| 10 blur passes | 0.742 | 0.66 | 0.51 | 2.0 | 0% | 0.3 | 5.88 |
-| no spike removal | 0.719 | 0.62 | 0.61 | 2.0 | 0% | 9.8 | 5.90 |
-| no step rule | 0.693 | 0.55 | 0.62 | 4.3 | 2.1% | 0.0 | 6.12 |
-| max_step 1 | 0.729 | 0.66 | 0.52 | 1.0 | 0% | 8.9 | 5.12 |
-| max_step 3 | 0.691 | 0.55 | 0.62 | 3.0 | 2.2% | 0.1 | 6.10 |
+| **référence** (5 passes, pics, règle de pente, max_step 2) | **0,719** | 0,62 | 0,61 | 2,0 | 0 % | 2,5 | 5,90 |
+| aucun | 0,566 | 0,27 | 1,14 | 7,0 | 16,6 % | 24,7 | 6,58 |
+| 0 passe de flou | 0,681 | 0,54 | 0,85 | 2,0 | 0 % | 25,1 | 5,64 |
+| 1 / 2 passes | 0,686 / 0,696 | 0,56 / 0,57 | 0,80 / 0,74 | 2,0 | 0 % | 18,1 / 11,4 | 5,70 / 5,84 |
+| 10 passes de flou | 0,742 | 0,66 | 0,51 | 2,0 | 0 % | 0,3 | 5,88 |
+| sans suppression des pics | 0,719 | 0,62 | 0,61 | 2,0 | 0 % | 9,8 | 5,90 |
+| sans règle de pente | 0,693 | 0,55 | 0,62 | 4,3 | 2,1 % | 0,0 | 6,12 |
+| max_step 1 | 0,729 | 0,66 | 0,52 | 1,0 | 0 % | 8,9 | 5,12 |
+| max_step 3 | 0,691 | 0,55 | 0,62 | 3,0 | 2,2 % | 0,1 | 6,10 |
 
-- **Post-processing is worth +0.153 fitness.** Without it, the raw tile heights have cliffs on
-  16.6% of the neighbour pairs and jumps of up to 7 blocks; the smooth term falls from 0.62 to
-  0.27. Only the *combination* gives the reference result.
-- **The step rule is the one that guarantees the slope.** With it, no jump exceeds `max_step`
-  by construction (the mean largest jump is 2.0 for `max_step` 2, 1.0 for 1, 3.0 for 3). Without it,
-  jumps of 4.3 on average and 2.1% cliffs remain, even after five blurs.
-- **The blur reduces the average step steadily** (0.85, 0.80, 0.74, 0.61, 0.51 for 0, 1, 2, 5,
-  10 passes) and the fitness rises with it (0.681 to 0.742). It does not flatten the map:
-  the relief (height spread) stays at 5.6 to 5.9 from 0 to 10 passes, because the blur only
-  rounds the tile borders, and the mountains stay (shares 4% to 8%).
-- **Spike removal does not change the score (0.719 either way) but removes 7 of the 10
-  single-cell spikes per map** (9.8 to 2.5). It is cosmetic for the fitness and visible in 3D.
-- **`max_step` is a direct slope control.** 1 gives gentler land (fitness 0.729) at the price
-  of mountains: only 2% of the map, against 7% with 2 and 8% with 3 (peaks of 35 blocks need
-  slopes of at least 2 to be reached from the plains). The fitness prefers the smoother map even
-  though its mix is worse: another sign that the score favours smooth over varied terrain.
+- **Le post-traitement vaut +0,153 de fitness.** Sans lui, les hauteurs brutes des tuiles ont
+  des falaises sur 16,6 % des paires de voisines et des sauts allant jusqu'à 7 blocs ; le terme
+  de douceur tombe de 0,62 à 0,27. Seule la *combinaison* donne le résultat de référence.
+- **La règle de pente est ce qui garantit la pente.** Avec elle, aucun saut ne dépasse
+  `max_step` par construction (le plus grand saut moyen est 2,0 pour `max_step` 2, 1,0 pour 1,
+  3,0 pour 3). Sans elle, il reste des sauts de 4,3 en moyenne et 2,1 % de falaises, même après
+  cinq flous.
+- **Le flou réduit régulièrement la pente moyenne** (0,85 ; 0,80 ; 0,74 ; 0,61 ; 0,51 pour 0, 1,
+  2, 5, 10 passes) et la fitness monte avec elle (0,681 à 0,742). Il n'aplatit pas la carte :
+  le relief (dispersion des hauteurs) reste entre 5,6 et 5,9 de 0 à 10 passes, car le flou
+  n'adoucit que les bords des tuiles, et les montagnes restent (parts de 4 % à 8 %).
+- **La suppression des pics ne change pas le score (0,719 dans les deux cas) mais retire
+  environ 7 des 10 pics d'une cellule par carte** (9,8 à 2,5). C'est cosmétique pour la fitness
+  et visible en 3D.
+- **`max_step` est un réglage direct de la pente.** 1 donne un terrain plus doux (fitness
+  0,729) au prix des montagnes : seulement 2 % de la carte, contre 7 % avec 2 et 8 % avec 3 (des
+  sommets de 35 blocs demandent des pentes d'au moins 2 pour être atteints depuis les plaines).
+  La fitness préfère la carte plus douce même si son mélange est moins bon : encore un signe que
+  le score favorise le doux plutôt que le varié.
 
 ## 6. Conclusions
 
-1. **The three core parts each do a different job.** Entropy (or any most-constrained-first
-   order) makes *patches*; the adjacency rule limits *how steep* the raw terrain is; weights and
-   balance fix *what fraction* of the map each terrain type takes. Breaking any of the three
-   lowers the score and damages the property it controls (patch size, steepness, mix). The one
-   exception, the scanline order, scores higher but adds a visible directional artefact.
-2. **Two additions, the weights and the balance factor, matter more than the classic parts.**
-   Uniform weights are the worst single change. Classic WFC leaves the tile mix to the
-   example; in a generator with no example, the weights must say it.
-3. **Our post-processing is necessary, not decorative.** WFC at tile level gives terraces and
-   cliffs; the step rule is the only piece that makes the slope guarantee true.
-4. **Each parameter has a working range.** `SAME_BONUS` 5 to 10 keeps the mix (20 and above
-   starts to unbalance it); more blur passes always smooth more (the fitness does not
-   penalise it, and relief is kept); `max_step` trades smoothness against mountains
-   (1 loses them, 2 and 3 keep them).
-5. **The fitness function has holes.** A flat one-tile map scores best of all (0.81); a scanline
-   order with diagonal streaks beats the reference. Any future comparison should read the
-   fitness with the mix term, the patch size and the pictures next to it, not alone.
-6. **Contradictions never occurred.** With one-level adjacency and any of the tested
-   settings, propagation never emptied a cell, so no restart logic was exercised.
+1. **Les trois parties du cœur ont chacune un rôle différent.** L'entropie (ou tout ordre
+   « le plus contraint d'abord ») fait les *régions* ; la règle d'adjacence limite la *raideur*
+   du terrain brut ; les poids et l'équilibre fixent *quelle fraction* de la carte prend chaque
+   type de terrain. Dégrader l'une des trois baisse le score et abîme la propriété qu'elle
+   contrôle (taille des régions, raideur, mélange). La seule exception, l'ordre en balayage,
+   obtient un meilleur score mais ajoute un artefact directionnel visible.
+2. **Deux ajouts, les poids et le facteur d'équilibre, comptent plus que les parties
+   classiques.** Les poids uniformes sont le pire changement isolé. Le WFC classique laisse le
+   mélange de tuiles à l'exemple ; dans un générateur sans exemple, ce sont les poids qui doivent
+   le dire.
+3. **Notre post-traitement est nécessaire, pas décoratif.** Le WFC au niveau des tuiles donne
+   des terrasses et des falaises ; la règle de pente est la seule pièce qui rend vraie la
+   garantie de pente.
+4. **Chaque paramètre a une plage de bon fonctionnement.** `SAME_BONUS` de 5 à 10 garde le
+   mélange (à partir de 20 il commence à se déséquilibrer) ; plus de passes de flou lissent
+   toujours davantage (la fitness ne le pénalise pas et le relief est conservé) ; `max_step`
+   arbitre entre douceur et montagnes (1 les perd, 2 et 3 les gardent).
+5. **La fonction de fitness a des trous.** Une carte plate d'une seule tuile obtient le meilleur
+   score de tous (0,81) ; un ordre en balayage avec des traînées diagonales bat la référence.
+   Toute comparaison future doit lire la fitness avec le terme de mélange, la taille des
+   régions et les images à côté, pas seule.
+6. **Les contradictions ne sont jamais survenues.** Avec l'adjacence à un niveau et tous les
+   réglages testés, la propagation n'a jamais vidé une cellule : la logique de redémarrage n'a
+   donc jamais été exercée.
 
-## 7. Limits
+## 7. Limites
 
-- One factor at a time: interactions (for example the bonus together with a looser adjacency
-  rule) were not tested.
-- 100 seeds, one map size (64 x 64), one tile set. Nothing here says how the results scale.
-- Single numbers hide spread: several differences are small against the standard deviation
-  (about 0.04). The JSON stores per-seed fitness; the console output also shows in how many of
-  the 100 seeds a variant beat the reference.
-- The fitness is the project's own and favours flat, smooth maps, as sections 5.2 and 5.1
-  show. It is a measure of the stated goals, not of beauty.
-- The explanations marked "a possible reason" are hypotheses; they were not tested.
+- Un facteur à la fois : les interactions (par exemple le bonus combiné à une règle d'adjacence
+  plus lâche) n'ont pas été testées.
+- 100 graines, une taille de carte (64 x 64), un jeu de tuiles. Rien ici ne dit comment les
+  résultats évoluent à une autre échelle.
+- Une seule valeur cache la dispersion : plusieurs différences sont petites devant l'écart-type
+  (environ 0,04). Le JSON conserve la fitness par graine ; la sortie console indique aussi sur
+  combien des 100 graines une variante a battu la référence.
+- La fitness est celle du projet et favorise les cartes plates et douces, comme le montrent les
+  sections 5.2 et 5.1. Elle mesure les objectifs affichés, pas la beauté.
+- Les explications marquées « une raison possible » sont des hypothèses ; elles n'ont pas été
+  testées.
