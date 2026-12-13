@@ -1,6 +1,6 @@
 # Étude d'ablation de notre générateur de terrain Wave Function Collapse
 
-Document séparé du document de contribution. Chaque chiffre ci-dessous provient d'une vraie
+Chaque chiffre ci-dessous provient d'une vraie
 exécution de [`algorithms/wfc_study.py`](../algorithms/wfc_study.py) ; les résultats bruts sont
 dans [`data/wfc_study.json`](../data/wfc_study.json).
 

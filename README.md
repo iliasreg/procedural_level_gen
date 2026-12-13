@@ -5,8 +5,6 @@ Projet IAS « Génération procédurale de niveaux », adapté à un terrain 3D 
 hauteurs 64 x 64) sous Godot 4. Nous comparons trois familles de générateurs avec la même
 fonction de score.
 
-> BROUILLON. Les passages entre crochets sont à compléter ou à valider par les deux auteurs.
-
 ## Lancer le projet
 
 - **Visualiseur :** Godot 4.x. `Import` de `project.godot`, puis F5 (ou `godot4 --path .`).
@@ -54,17 +52,6 @@ la recherche, qui optimise exactement ce score.
 - Faire apparaître des créatures avec ces algorithmes et comparer leur répartition.
 - Recuit simulé et terme de jouabilité dans la fonction de fitness [Ilias].
 - WFC guidé par la fitness (rejeter les cartes faibles) et zone d'apparition plate imposée.
-
-## Éthique et impact [résumé ; à valider avec Ilias]
-
-- Pas d'entraînement, pas de jeu de données, pas de GPU : petit calcul sur processeur ; nous
-  n'avons pas mesuré l'énergie et ne donnons aucun chiffre.
-- La fonction de fitness est notre propre idée d'un bon niveau : le générateur optimise ce que
-  nous avons écrit. Un score peut être trompé (une carte plate d'une seule tuile obtient la
-  meilleure fitness de notre étude) : il faut regarder le résultat, pas seulement le nombre.
-- La recherche bat le constructif sur notre propre score, ce qui ne prouve rien de plus général.
-- La génération procédurale déplace le travail du level design vers l'écriture d'objectifs et le
-  jugement des résultats.
 
 ## Déclaration d'usage de l'IA
 
