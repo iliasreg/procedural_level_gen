@@ -52,6 +52,23 @@ la recherche, qui optimise exactement ce score.
 - Faire apparaître des créatures avec ces algorithmes et comparer leur répartition.
 - WFC guidé par la fitness (rejeter les cartes faibles) et zone d'apparition plate imposée.
 
+## Éthique et environnement
+
+Détail dans `docs/ETHICS_AND_ENVIRONMENT.md`.
+
+- **Empreinte faible :** pas d'entraînement, pas de jeu de données, pas de GPU. La partie IA est une
+  recherche qui note des terrains avec une fonction écrite à la main : c'est un petit calcul sur
+  un ordinateur portable. Nous n'avons pas mesuré l'énergie, donc nous ne donnons pas de chiffre.
+- **On peut calculer moins :** l'algorithme génétique atteint 0,849 à 30 000 évaluations contre
+  0,870 à 200 000. S'arrêter là réduirait le calcul de 85 % pour environ 0,02 de fitness.
+  La recherche ne vaut son coût que pour ce que les règles contrôlent mal (mélange eau / terre /
+  montagne : 1,00 avec la recherche, 0,71 avec les règles).
+- **Le goût est le nôtre :** la fitness (mélange 30 / 55 / 15, zone de départ plate, pentes
+  douces) est notre idée d'un bon niveau ; le générateur ne fait que l'imiter. L'outil remplace
+  une partie du placement des cases, pas le jugement de la personne qui écrit la fonction.
+- **Données et droits :** nous n'entraînons rien, donc aucune œuvre n'est copiée. Toute donnée
+  d'entrée future (exemple pour le WFC, graphismes) devra avoir une licence libre.
+
 ## Déclaration d'usage de l'IA
 
 Nous avons utilisé un assistant IA pour la partie Godot. Les idées, les
